@@ -505,7 +505,7 @@ try {
         <div class="col-lg-6 hero-left">
             <div class="hero-eyebrow">Showroom Terverifikasi</div>
             <h1 class="hero-title">Temukan Mobil Bekas Berkualitas Tanpa Ragu.</h1>
-            <p class="hero-subtitle">Setiap unit telah melalui inspeksi fisik menyeluruh dengan harga transparan dan proses transaksi yang aman.</p>
+            <p class="hero-subtitle">Setiap unit telah melalui inspeksi fisik menyeluruh dengan harga transparan dan proses transaksi yang aman dan terpercaya.</p>
             <div class="d-flex gap-2 flex-wrap">
                 <a href="#daftarMobil" class="btn-accent-pill">
                     <i class="bi bi-search"></i> Jelajahi Katalog
