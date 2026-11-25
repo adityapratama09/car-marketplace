@@ -1,23 +1,48 @@
 <?php
+ob_start();
 $title = 'Verifikasi Penjualan';
 require_once 'header.php';
 
-// Buat folder uploads jika belum ada
-$upload_dir = '../uploads/';
-if (!is_dir($upload_dir)) {
-    mkdir($upload_dir, 0777, true);
+// Proses AJAX untuk update checklist
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['update_checklist'])) {
+    $penjualan_id = $_POST['penjualan_id'];
+    $kerusakan_id = $_POST['kerusakan_id'];
+    $is_checked = $_POST['is_checked'];
+    
+    if ($is_checked == '1') {
+        $stmt = $pdo->prepare("SELECT id FROM detail_checklist_penjualan WHERE penjualan_mobil_id = ? AND kerusakan_id = ?");
+        $stmt->execute([$penjualan_id, $kerusakan_id]);
+        if (!$stmt->fetch()) {
+            $stmt = $pdo->prepare("INSERT INTO detail_checklist_penjualan (penjualan_mobil_id, kerusakan_id) VALUES (?, ?)");
+            $stmt->execute([$penjualan_id, $kerusakan_id]);
+        }
+    } else {
+        $stmt = $pdo->prepare("DELETE FROM detail_checklist_penjualan WHERE penjualan_mobil_id = ? AND kerusakan_id = ?");
+        $stmt->execute([$penjualan_id, $kerusakan_id]);
+    }
+    echo json_encode(['success' => true]);
+    exit();
 }
 
-// Ambil semua penawaran yang pending
-$stmt = $pdo->prepare("
-    SELECT p.*, u.nama as penjual_nama, u.email as penjual_email, u.no_telp as penjual_telp
-    FROM penjualan_mobil p
-    JOIN users u ON p.user_id = u.id
-    WHERE p.status = 'pending'
-    ORDER BY p.tanggal_pengajuan DESC
-");
+// Ambil semua penjualan yang pending
+$stmt = $pdo->prepare("SELECT * FROM penjualan_mobil WHERE status = 'pending' ORDER BY tanggal_transaksi DESC");
 $stmt->execute();
 $penawaran_pending = $stmt->fetchAll();
+
+foreach ($penawaran_pending as $key => $p) {
+    $stmt = $pdo->prepare("SELECT username, email, no_telp FROM users WHERE user_id = ?");
+    $stmt->execute([$p['penjual_id']]);
+    $penjual = $stmt->fetch();
+    $penawaran_pending[$key]['penjual_nama'] = $penjual['username'] ?? '-';
+    $penawaran_pending[$key]['penjual_email'] = $penjual['email'] ?? '-';
+    $penawaran_pending[$key]['penjual_telp'] = $penjual['no_telp'] ?? '-';
+    
+    // Ambil checklist yang sudah dipilih sebelumnya
+    $stmt = $pdo->prepare("SELECT kerusakan_id FROM detail_checklist_penjualan WHERE penjualan_mobil_id = ?");
+    $stmt->execute([$p['id']]);
+    $selected = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    $penawaran_pending[$key]['selected_kerusakan'] = $selected;
+}
 
 // Ambil checklist kerusakan
 $stmt = $pdo->prepare("SELECT * FROM master_kerusakan ORDER BY id");
@@ -28,477 +53,472 @@ $checklist = $stmt->fetchAll();
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['verifikasi'])) {
     $id = $_POST['id'];
     $status = $_POST['status'];
-    $harga_beli = $_POST['harga_beli']; // Harga yang dibayar ke penjual (setelah dikurangi kerusakan)
-    $keuntungan_toko = $_POST['keuntungan_toko'] ?? 3000000; // Default keuntungan 3jt
-    $harga_jual = $harga_beli + $keuntungan_toko; // Harga jual ke pembeli
+    $harga_beli = $_POST['harga_beli'] ?? 0;
+    $keuntungan_toko = $_POST['keuntungan_toko'] ?? 3000000;
+    $harga_jual = $_POST['harga_jual'] ?? ($_POST['harga_beli'] + $keuntungan_toko);
     $catatan_admin = $_POST['catatan_admin'] ?? '';
-    $metode_pembayaran = $_POST['metode_pembayaran'] ?? null;
     
     if ($status == 'disetujui') {
         $stmt = $pdo->prepare("SELECT * FROM penjualan_mobil WHERE id = ?");
         $stmt->execute([$id]);
-        $penawaran = $stmt->fetch();
+        $p = $stmt->fetch();
         
-        // Insert ke tabel MOBIL dengan HARGA JUAL (bukan harga beli)
+        // Hitung total pengurangan dari checklist
+        $stmt = $pdo->prepare("
+            SELECT SUM(mk.pengurangan_harga) as total_pengurangan
+            FROM detail_checklist_penjualan dcp
+            JOIN master_kerusakan mk ON dcp.kerusakan_id = mk.id
+            WHERE dcp.penjualan_mobil_id = ?
+        ");
+        $stmt->execute([$id]);
+        $total_pengurangan = $stmt->fetch()['total_pengurangan'] ?? 0;
+        
+        // Hitung harga final
+        $harga_beli_final = $p['total_harga'] - $total_pengurangan;
+        $harga_jual_final = $p['total_harga'] + 3000000;
+        
+        // UPDATE harga_deal_penjual ke database
+        $stmt = $pdo->prepare("UPDATE penjualan_mobil SET harga_deal_penjual = ? WHERE id = ?");
+        $stmt->execute([$harga_beli_final, $id]);
+        
+        // Insert ke tabel mobil dengan status menunggu_pembayaran agar belum tampil di katalog
         $stmt = $pdo->prepare("
             INSERT INTO mobil (penjual_id, merek, model, tahun, warna, transmisi, harga, stok, deskripsi, foto, status, created_at) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'tersedia', NOW())
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'menunggu_pembayaran', NOW())
         ");
         $stmt->execute([
-            $penawaran['user_id'],
-            $penawaran['merek'],
-            $penawaran['model'],
-            $penawaran['tahun'],
-            $penawaran['warna'],
-            $penawaran['transmisi'],
-            $harga_jual, // HARGA JUAL ke pembeli
-            $penawaran['deskripsi'],
-            $penawaran['foto_unit']
+            $p['penjual_id'], $p['merek'], $p['model'], $p['tahun'], 
+            $p['warna'], $p['transmisi'], $harga_jual_final, $p['deskripsi'], $p['foto']
         ]);
         
-        // Update penjualan_mobil
-        $stmt = $pdo->prepare("
-            UPDATE penjualan_mobil 
-            SET status = 'disetujui', 
-                harga_setelah_verifikasi = ?, 
-                keuntungan_toko = ?,
-                harga_jual = ?,
-                catatan_admin = ?, 
-                metode_pembayaran = ?, 
-                tanggal_verifikasi = NOW() 
-            WHERE id = ?
-        ");
-        $stmt->execute([$harga_beli, $keuntungan_toko, $harga_jual, $catatan_admin, $metode_pembayaran, $id]);
+        $mobil_id = $pdo->lastInsertId();
+        
+        // Update status penjualan
+        $stmt = $pdo->prepare("UPDATE penjualan_mobil SET status = 'selesai', total_harga = ?, mobil_id = ? WHERE id = ?");
+        $stmt->execute([$harga_jual_final, $mobil_id, $id]);
         
         $_SESSION['toast'] = [
-            'status' => 'success',
-            'title' => 'Penawaran Disetujui!',
-            'message' => "Harga beli dari penjual: Rp " . number_format($harga_beli,0,',','.') . 
-                         "<br>Keuntungan toko: Rp " . number_format($keuntungan_toko,0,',','.') .
-                         "<br>Harga jual ke pembeli: Rp " . number_format($harga_jual,0,',','.')
+            'status' => 'success', 
+            'title' => 'Penjualan Disetujui', 
+            'message' => "Harga deal penjual: Rp " . number_format($harga_beli_final, 0, ',', '.')
         ];
-        
-        header('Location: penjualan.php');
-        exit();
-        
     } else {
-        $stmt = $pdo->prepare("
-            UPDATE penjualan_mobil 
-            SET status = 'ditolak', catatan_admin = ?, tanggal_verifikasi = NOW() 
-            WHERE id = ?
-        ");
+        $stmt = $pdo->prepare("UPDATE penjualan_mobil SET status = 'dibatalkan', catatan_admin = ? WHERE id = ?");
         $stmt->execute([$catatan_admin, $id]);
-        
         $_SESSION['toast'] = [
-            'status' => 'error',
-            'title' => 'Penawaran Ditolak!',
-            'message' => 'Penawaran mobil telah ditolak.'
+            'status' => 'error', 
+            'title' => 'Penjualan Ditolak', 
+            'message' => 'Pengajuan penjualan mobil telah ditolak.'
         ];
-        
-        header('Location: penjualan.php');
-        exit();
-    }
-}
-
-// Update checklist kerusakan (AJAX)
-if (isset($_POST['update_checklist'])) {
-    $penjualan_id = $_POST['penjualan_id'];
-    $kerusakan_id = $_POST['kerusakan_id'];
-    $is_checked = $_POST['is_checked'];
-    
-    $stmt = $pdo->prepare("SELECT id FROM detail_checklist_penjualan WHERE penjualan_id = ? AND kerusakan_id = ?");
-    $stmt->execute([$penjualan_id, $kerusakan_id]);
-    
-    if ($stmt->rowCount() > 0) {
-        $stmt = $pdo->prepare("UPDATE detail_checklist_penjualan SET is_checked = ? WHERE penjualan_id = ? AND kerusakan_id = ?");
-        $stmt->execute([$is_checked, $penjualan_id, $kerusakan_id]);
-    } else {
-        $stmt = $pdo->prepare("INSERT INTO detail_checklist_penjualan (penjualan_id, kerusakan_id, is_checked) VALUES (?, ?, ?)");
-        $stmt->execute([$penjualan_id, $kerusakan_id, $is_checked]);
     }
     
-    $stmt = $pdo->prepare("
-        SELECT SUM(m.pengurangan_harga) as total 
-        FROM detail_checklist_penjualan d
-        JOIN master_kerusakan m ON d.kerusakan_id = m.id
-        WHERE d.penjualan_id = ? AND d.is_checked = 1
-    ");
-    $stmt->execute([$penjualan_id]);
-    $total_pengurangan = $stmt->fetch()['total'] ?? 0;
-    
-    echo json_encode(['success' => true, 'total_pengurangan' => $total_pengurangan]);
+    header('Location: penjualan.php');
     exit();
 }
 
-// Ambil notifikasi dari session
 $toast = $_SESSION['toast'] ?? null;
 unset($_SESSION['toast']);
 ?>
 
 <style>
-    .status-pending { background: #ffc107; color: #000; padding: 4px 10px; border-radius: 15px; font-size: 11px; display: inline-block; }
-    .checklist-item { cursor: pointer; padding: 8px; border-radius: 8px; margin: 3px 0; transition: all 0.2s; }
-    .checklist-item:hover { background: #f0f0f0; }
-    .checklist-item.checked { background: #d4edda; border-left: 3px solid #28a745; }
-    .foto-preview { max-width: 150px; border-radius: 10px; cursor: pointer; }
-    .card-penawaran { border: none; border-radius: 15px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
-    
-    .toast-notification {
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        z-index: 9999;
-        min-width: 350px;
-        animation: slideInRight 0.3s ease;
+    /* PANEL & TABEL TEMA EXPT DARK */
+    .panel-box {
+        background-color: var(--ex-bg-card, #161821);
+        border: 1px solid var(--ex-border, #242736);
+        border-radius: 14px;
+        padding: 20px;
     }
-    @keyframes slideInRight {
-        from { transform: translateX(100%); opacity: 0; }
-        to { transform: translateX(0); opacity: 1; }
+
+    .table-clean th {
+        color: var(--ex-text-muted, #7c8296) !important;
+        font-size: 11.5px;
+        text-transform: uppercase;
+        font-weight: 600;
+        border-bottom: 1px solid var(--ex-border, #242736) !important;
+        padding: 12px 10px;
     }
-    .toast-success {
-        background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
-        color: white;
-        border-radius: 12px;
+
+    .table-clean td {
+        color: #e2e8f0 !important;
+        border-bottom: 1px solid var(--ex-border, #242736) !important;
+        padding: 12px 10px;
+        vertical-align: middle;
+        font-size: 13.5px;
+    }
+
+    /* TOAST NOTIFIKASI */
+    .toast-notification { position: fixed; top: 20px; right: 20px; z-index: 9999; min-width: 300px; }
+    .toast-success { background: #16a34a; color: #fff; border-radius: 10px; padding: 14px 16px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.4); }
+    .toast-error { background: #dc2626; color: #fff; border-radius: 10px; padding: 14px 16px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.4); }
+    .toast-close { cursor: pointer; margin-left: auto; }
+
+    /* MODAL & FORM */
+    .modal-dark {
+        background-color: var(--ex-bg-card, #161821);
+        border: 1px solid var(--ex-border, #242736);
+        color: #f8fafc;
+        border-radius: 14px;
+    }
+
+    .modal-dark .modal-header {
+        border-bottom: 1px solid var(--ex-border, #242736);
         padding: 16px 20px;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.2);
-        display: flex;
-        align-items: center;
-        gap: 15px;
     }
-    .toast-error {
-        background: linear-gradient(135deg, #dc3545 0%, #c82333 100%);
-        color: white;
-        border-radius: 12px;
-        padding: 16px 20px;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.2);
-        display: flex;
-        align-items: center;
-        gap: 15px;
+
+    .modal-dark .modal-footer {
+        border-top: 1px solid var(--ex-border, #242736);
+        padding: 14px 20px;
     }
-    .toast-icon { font-size: 28px; }
-    .toast-content { flex: 1; }
-    .toast-title { font-weight: bold; font-size: 16px; margin-bottom: 4px; }
-    .toast-message { font-size: 13px; opacity: 0.9; }
-    .toast-close { cursor: pointer; font-size: 20px; opacity: 0.7; }
-    .toast-close:hover { opacity: 1; }
-    
-    .info-harga {
-        background: #e8f5e9;
+
+    .info-section {
+        background-color: var(--ex-bg-input, #1d202b);
+        border: 1px solid var(--ex-border, #242736);
         border-radius: 10px;
-        padding: 10px;
-        margin-top: 10px;
+        padding: 16px;
+        margin-bottom: 14px;
     }
+
+    .lbl-muted { font-size: 11px; color: #94a3b8; text-transform: uppercase; margin-bottom: 2px; }
+    .val-light { font-size: 13.5px; font-weight: 600; color: #f8fafc; }
+
+    .checklist-item {
+        cursor: pointer;
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--ex-border, #242736);
+        background: var(--ex-bg-card, #161821);
+        color: #e2e8f0;
+        font-size: 13px;
+        transition: border-color 0.2s;
+    }
+
+    .checklist-item:hover {
+        border-color: var(--ex-purple, #8b84f8);
+    }
+
+    .harga-box {
+        background-color: var(--ex-bg-input, #1d202b);
+        border: 1px solid var(--ex-border, #242736);
+        border-radius: 10px;
+        padding: 16px;
+        margin-top: 14px;
+    }
+
+    .harga-strike { text-decoration: line-through; color: #f87171; font-size: 14px; }
+    .harga-deal { font-size: 22px; font-weight: 700; color: #4ade80; }
 </style>
 
-<!-- Toast Notification -->
+<!-- TOAST ALERT -->
 <?php if($toast): ?>
 <div class="toast-notification" id="toastNotif">
     <div class="toast-<?= $toast['status'] ?>">
-        <div class="toast-icon">
-            <?php if($toast['status'] == 'success'): ?>
-                <i class="bi bi-check-circle-fill"></i>
-            <?php else: ?>
-                <i class="bi bi-x-circle-fill"></i>
-            <?php endif; ?>
+        <i class="bi bi-<?= $toast['status'] == 'success' ? 'check-circle-fill' : 'x-circle-fill' ?> fs-5"></i>
+        <div>
+            <div class="fw-bold small"><?= $toast['title'] ?></div>
+            <div style="font-size: 12px;"><?= $toast['message'] ?></div>
         </div>
-        <div class="toast-content">
-            <div class="toast-title"><?= $toast['title'] ?></div>
-            <div class="toast-message"><?= $toast['message'] ?></div>
-        </div>
-        <div class="toast-close" onclick="closeToast()"><i class="bi bi-x-lg"></i></div>
+        <div class="toast-close" onclick="document.getElementById('toastNotif').style.display='none'"><i class="bi bi-x-lg"></i></div>
     </div>
 </div>
-<script>
-function closeToast() { document.getElementById('toastNotif').style.display = 'none'; }
-setTimeout(function() { let toast = document.getElementById('toastNotif'); if(toast) { toast.style.opacity = '0'; setTimeout(function() { toast.style.display = 'none'; }, 500); } }, 4000);
-</script>
+<script>setTimeout(function(){ let t=document.getElementById('toastNotif'); if(t) t.style.display='none'; }, 3500);</script>
 <?php endif; ?>
 
-<div class="card">
-    <div class="card-header bg-white">
-        <h5 class="mb-0"><i class="bi bi-clipboard-check"></i> Verifikasi Penjualan Mobil</h5>
-        <small>Penawaran yang menunggu verifikasi: <strong><?= count($penawaran_pending) ?></strong></small>
+<!-- HEADER HALAMAN -->
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+    <div>
+        <h5 class="fw-bold text-white m-0">Verifikasi Penjualan Mobil</h5>
+        <small style="color: var(--ex-text-muted);">Periksa kelayakan unit mobil masuk, checklist inspeksi kerusakan, dan penentuan harga deal</small>
     </div>
-    <div class="card-body">
-        <?php if(count($penawaran_pending) > 0): ?>
-            <?php foreach($penawaran_pending as $p): ?>
-            <div class="card card-penawaran mb-4" id="penawaran-<?= $p['id'] ?>">
-                <div class="card-header bg-white">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <div>
-                            <i class="bi bi-receipt"></i> 
-                            <strong><?= $p['kode_penawaran'] ?></strong>
-                            <span class="status-pending ms-2">MENUNGGU VERIFIKASI</span>
-                        </div>
-                        <div>
-                            <button class="btn btn-sm btn-info me-1" onclick="viewDetailPenawaran(<?= htmlspecialchars(json_encode($p)) ?>)">
-                                <i class="bi bi-eye"></i> Detail
-                            </button>
-                            <small><?= date('d/m/Y H:i', strtotime($p['tanggal_pengajuan'])) ?></small>
-                        </div>
-                    </div>
-                </div>
-                <div class="card-body">
-                    <div class="row">
-                        <div class="col-md-4">
-                            <small class="text-muted">PENJUAL</small>
-                            <div><strong><?= htmlspecialchars($p['penjual_nama']) ?></strong></div>
-                            <small><?= $p['penjual_email'] ?> | 📞 <?= $p['penjual_telp'] ?></small>
-                        </div>
-                        <div class="col-md-4">
-                            <small class="text-muted">MOBIL</small>
-                            <div><strong><?= $p['merek'] . ' ' . $p['model'] ?></strong> (<?= $p['tahun'] ?>)</div>
-                            <small>Warna: <?= $p['warna'] ?> | <?= $p['transmisi'] ?></small>
-                        </div>
-                        <div class="col-md-4">
-                            <small class="text-muted">HARGA DIAJUKAN</small>
-                            <div class="text-primary fw-bold">Rp <?= number_format($p['harga_diajukan'], 0, ',', '.') ?></div>
-                            <small id="total-pengurangan-<?= $p['id'] ?>" class="text-danger"></small>
-                        </div>
-                    </div>
-                    
-                    <?php if($p['foto_unit'] && $p['foto_unit'] != 'no-image.jpg'): ?>
-                    <div class="mt-2">
-                        <a href="../uploads/<?= $p['foto_unit'] ?>" target="_blank">
-                            <img src="../uploads/<?= $p['foto_unit'] ?>" class="foto-preview">
-                        </a>
-                    </div>
-                    <?php endif; ?>
-                    
-                    <div class="mt-2">
-                        <small class="text-muted">Deskripsi:</small>
-                        <p><?= nl2br(htmlspecialchars($p['deskripsi'] ?? '-')) ?></p>
-                    </div>
-                    
-                    <!-- Tombol Cek Kerusakan -->
-                    <div class="mt-3">
-                        <button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="collapse" data-bs-target="#checklist-<?= $p['id'] ?>">
-                            <i class="bi bi-clipboard-check"></i> Cek Fisik & Kerusakan
-                        </button>
-                        
-                        <div class="collapse mt-2" id="checklist-<?= $p['id'] ?>">
-                            <div class="card card-body bg-light">
-                                <h6><i class="bi bi-tools"></i> Checklist Kerusakan (centang jika ada kerusakan)</h6>
-                                <div class="row">
-                                    <?php foreach($checklist as $c): ?>
-                                    <div class="col-md-6">
-                                        <div class="checklist-item" onclick="toggleChecklist(<?= $p['id'] ?>, <?= $c['id'] ?>, <?= $c['pengurangan_harga'] ?>)">
-                                            <i class="bi bi-square" id="icon-<?= $p['id'] ?>-<?= $c['id'] ?>"></i>
-                                            <span><?= htmlspecialchars($c['jenis_kerusakan']) ?></span>
-                                            <span class="float-end text-danger">-Rp <?= number_format($c['pengurangan_harga'], 0, ',', '.') ?></span>
-                                        </div>
-                                    </div>
-                                    <?php endforeach; ?>
-                                </div>
-                                <hr>
-                                <div class="alert alert-warning">
-                                    <strong>Total Pengurangan: Rp <span id="total-pengurangan-display-<?= $p['id'] ?>">0</span></strong>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- Informasi Harga -->
-                    <div class="info-harga mt-3">
-                        <small class="text-muted">Perhitungan Harga:</small>
-                        <div class="row">
-                            <div class="col-6">
-                                <strong>Harga Diajukan:</strong><br>
-                                <span id="harga_diajukan_display_<?= $p['id'] ?>">Rp <?= number_format($p['harga_diajukan'], 0, ',', '.') ?></span>
-                            </div>
-                            <div class="col-6">
-                                <strong>Pengurangan Kerusakan:</strong><br>
-                                <span id="pengurangan_display_<?= $p['id'] ?>" class="text-danger">Rp 0</span>
-                            </div>
-                            <div class="col-6 mt-2">
-                                <strong>Harga Beli dari Penjual:</strong><br>
-                                <span id="harga_beli_display_<?= $p['id'] ?>" class="text-primary fw-bold">Rp <?= number_format($p['harga_diajukan'], 0, ',', '.') ?></span>
-                            </div>
-                            <div class="col-6 mt-2">
-                                <strong>Keuntungan Toko (ditambah):</strong><br>
-                                <input type="number" id="keuntungan_<?= $p['id'] ?>" class="form-control form-control-sm" value="3000000" onchange="updateHargaJual(<?= $p['id'] ?>)" style="width: 120px; display: inline-block;">
-                            </div>
-                            <div class="col-12 mt-2">
-                                <strong>Harga Jual ke Pembeli:</strong><br>
-                                <span id="harga_jual_display_<?= $p['id'] ?>" class="text-success fw-bold fs-5">Rp <?= number_format($p['harga_diajukan'] + 3000000, 0, ',', '.') ?></span>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- Form Verifikasi -->
-                    <div class="mt-3 border-top pt-3">
-                        <div class="alert alert-secondary">
-                            <i class="bi bi-info-circle"></i> <strong>Pengecekan:</strong> Pastikan Anda telah mengecek fisik mobil sebelum menyetujui.
-                        </div>
-                        <form method="POST" class="row g-2">
-                            <input type="hidden" name="id" value="<?= $p['id'] ?>">
-                            <input type="hidden" name="harga_beli" id="harga_beli_<?= $p['id'] ?>" value="<?= $p['harga_diajukan'] ?>">
-                            <input type="hidden" name="keuntungan_toko" id="keuntungan_input_<?= $p['id'] ?>" value="3000000">
-                            
-                            <div class="col-md-3">
-                                <label>Harga Beli (ke Penjual)</label>
-                                <input type="text" class="form-control form-control-sm" id="harga_beli_final_<?= $p['id'] ?>" value="<?= number_format($p['harga_diajukan'], 0, ',', '.') ?>" readonly>
-                            </div>
-                            <div class="col-md-2">
-                                <label>Keuntungan</label>
-                                <input type="text" class="form-control form-control-sm" id="keuntungan_final_<?= $p['id'] ?>" value="3.000.000" readonly>
-                            </div>
-                            <div class="col-md-3">
-                                <label>Harga Jual (ke Pembeli)</label>
-                                <input type="text" class="form-control form-control-sm text-success fw-bold" id="harga_jual_final_<?= $p['id'] ?>" value="<?= number_format($p['harga_diajukan'] + 3000000, 0, ',', '.') ?>" readonly>
-                            </div>
-                            <div class="col-md-2">
-                                <label>Metode Bayar</label>
-                                <select name="metode_pembayaran" class="form-control form-control-sm">
-                                    <option value="transfer">Transfer Bank</option>
-                                    <option value="cash">Cash Tunai</option>
-                                </select>
-                            </div>
-                            <div class="col-md-2">
-                                <label>&nbsp;</label>
-                                <div class="d-flex gap-1">
-                                    <button type="submit" name="verifikasi" value="1" class="btn btn-success btn-sm w-100" onclick="this.form.status.value='disetujui'">
-                                        <i class="bi bi-check-circle"></i> Setuju
-                                    </button>
-                                    <button type="submit" name="verifikasi" value="1" class="btn btn-danger btn-sm w-100" onclick="this.form.status.value='ditolak'; return confirm('Yakin ingin MENOLAK?')">
-                                        <i class="bi bi-x-circle"></i> Tolak
-                                    </button>
-                                </div>
-                            </div>
-                            <input type="hidden" name="status" id="status_<?= $p['id'] ?>" value="">
-                        </form>
-                    </div>
-                </div>
-            </div>
-            <?php endforeach; ?>
-        <?php else: ?>
-            <div class="alert alert-success text-center">
-                <i class="bi bi-check-circle"></i> Tidak ada penawaran yang menunggu verifikasi.
-            </div>
-        <?php endif; ?>
+    <div>
+        <span class="badge px-3 py-2" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24; font-size: 12px;">
+            Menunggu Verifikasi: <?= count($penawaran_pending) ?>
+        </span>
     </div>
 </div>
 
-<!-- Modal Detail Penawaran -->
-<div class="modal fade" id="detailPenawaranModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header bg-primary text-white">
-                <h5 class="modal-title"><i class="bi bi-info-circle"></i> Detail Penawaran</h5>
+<!-- TABEL PENAWARAN PENDING -->
+<div class="panel-box">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 table-clean">
+            <thead>
+                <tr>
+                    <th width="6%">ID</th>
+                    <th width="16%">Kode Transaksi</th>
+                    <th width="20%">Penjual</th>
+                    <th width="24%">Unit Mobil</th>
+                    <th class="text-end" width="18%">Harga Diajukan</th>
+                    <th class="text-center" width="16%">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php if(count($penawaran_pending) > 0): ?>
+                    <?php foreach($penawaran_pending as $p): ?>
+                    <tr>
+                        <td class="text-secondary">#<?= $p['id'] ?></td>
+                        <td><strong class="text-white"><?= htmlspecialchars($p['kode_transaksi']) ?></strong></td>
+                        <td>
+                            <div class="fw-semibold text-white"><?= htmlspecialchars($p['penjual_nama']) ?></div>
+                            <small class="text-secondary"><?= htmlspecialchars($p['penjual_telp']) ?></small>
+                        </td>
+                        <td>
+                            <span class="fw-semibold" style="color: var(--ex-purple, #8b84f8);"><?= htmlspecialchars(($p['merek'] ?? '') . ' ' . ($p['model'] ?? '')) ?></span>
+                            <small class="text-secondary ms-1">(<?= $p['tahun'] ?? '-' ?>)</small>
+                        </td>
+                        <td class="text-end fw-semibold text-white">Rp <?= number_format($p['total_harga'], 0, ',', '.') ?></td>
+                        <td class="text-center">
+                            <button class="btn btn-sm btn-outline-light border-secondary px-3" onclick='showDetail(<?= htmlspecialchars(json_encode($p), ENT_QUOTES, "UTF-8") ?>)'>
+                                <i class="bi bi-clipboard-check me-1"></i> Inspeksi
+                            </button>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <tr>
+                        <td colspan="6" class="text-center py-5 text-secondary">
+                            Tidak ada pengajuan penjualan mobil yang menunggu verifikasi saat ini.
+                        </td>
+                    </tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- MODAL DETAIL & VERIFIKASI -->
+<div class="modal fade" id="modalDetail" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content modal-dark">
+            <div class="modal-header">
+                <h6 class="modal-title fw-bold text-white">Inspeksi & Verifikasi Unit Masuk</h6>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body" id="detailPenawaranContent"></div>
+            <div class="modal-body p-4" id="detailContent"></div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm px-3" data-bs-dismiss="modal">Tutup</button>
             </div>
         </div>
     </div>
 </div>
 
 <script>
-let selectedChecklist = {};
+const checklistData = <?php echo json_encode($checklist); ?>;
+let currentSelectedKerusakan = {};
+let currentId = null;
+let currentHargaAwal = 0;
+let currentHargaBeli = 0;
 
-function viewDetailPenawaran(data) {
-    let fotoHtml = '';
-    if (data.foto_unit && data.foto_unit != 'no-image.jpg') {
-        fotoHtml = `<img src="../uploads/${data.foto_unit}" class="img-fluid rounded" style="max-width: 100%;">`;
-    } else {
-        fotoHtml = '<p class="text-muted">Tidak ada foto</p>';
+function showDetail(data) {
+    let fotoHtml = (data.foto && data.foto != 'no-image.jpg') 
+        ? `<img src="../uploads/${data.foto}" class="img-fluid rounded" style="max-height: 210px; border: 1px solid var(--ex-border);">` 
+        : '<div class="py-5 text-secondary small">Tidak ada foto kendaraan</div>';
+
+    let hargaAwal = parseFloat(data.total_harga) || 0;
+    let selectedKerusakan = data.selected_kerusakan || [];
+    
+    currentSelectedKerusakan = {};
+    for (let i = 0; i < selectedKerusakan.length; i++) {
+        let kerusakan = checklistData.find(c => c.id == selectedKerusakan[i]);
+        if (kerusakan) currentSelectedKerusakan[selectedKerusakan[i]] = parseFloat(kerusakan.pengurangan_harga) || 0;
     }
     
-    let html = `
-        <div class="row">
+    let totalPengurangan = 0;
+    for (let id in currentSelectedKerusakan) totalPengurangan += currentSelectedKerusakan[id];
+    let hargaBeli = hargaAwal - totalPengurangan;
+    let hargaJual = hargaAwal + 3000000;
+    
+    let checklistHtml = '';
+    for (let i = 0; i < checklistData.length; i++) {
+        let c = checklistData[i];
+        let isChecked = selectedKerusakan.includes(c.id);
+        let iconClass = isChecked ? 'bi-check-square-fill text-warning' : 'bi-square text-secondary';
+        checklistHtml += `
+            <div class="col-md-6 mb-2">
+                <div class="checklist-item d-flex justify-content-between align-items-center" onclick="toggleItem(${data.id}, ${c.id}, ${c.pengurangan_harga})">
+                    <span><i class="bi ${iconClass} me-2" id="icon-${data.id}-${c.id}"></i>${c.nama_kerusakan}</span>
+                    <span class="text-danger fw-semibold small">-Rp ${new Intl.NumberFormat('id-ID').format(c.pengurangan_harga)}</span>
+                </div>
+            </div>
+        `;
+    }
+    
+    document.getElementById('detailContent').innerHTML = `
+        <div class="row g-3">
             <div class="col-md-6">
-                <div class="card mb-2">
-                    <div class="card-body">
-                        <h6><i class="bi bi-person"></i> Informasi Penjual</h6>
-                        <table class="table table-sm">
-                            <tr><th>Nama</th><td>${data.penjual_nama}</th></tr>
-                            <tr><th>Email</th><td>${data.penjual_email}</th><tr>
-                            <tr><th>Telepon</th><td>${data.penjual_telp || '-'}</th></tr>
-                        </table>
+                <div class="info-section">
+                    <div class="lbl-muted">Informasi Penjual</div>
+                    <div class="val-light mb-2">${data.penjual_nama}</div>
+                    <div class="row">
+                        <div class="col-6"><div class="lbl-muted">Email</div><div class="small text-white">${data.penjual_email}</div></div>
+                        <div class="col-6"><div class="lbl-muted">Telepon</div><div class="small text-white">${data.penjual_telp || '-'}</div></div>
                     </div>
                 </div>
-                <div class="card">
-                    <div class="card-body">
-                        <h6><i class="bi bi-car-front"></i> Informasi Mobil</h6>
-                        <table class="table table-sm">
-                            <tr><th>Merek</th><td>${data.merek}</th></tr>
-                            <tr><th>Model</th><td>${data.model}</th></tr>
-                            <tr><th>Tahun</th><td>${data.tahun}</th></tr>
-                            <tr><th>Warna</th><td>${data.warna || '-'}</th></tr>
-                            <tr><th>Transmisi</th><td>${data.transmisi}</th></tr>
-                            <tr><th>Harga Diajukan</th><td class="text-primary">Rp ${new Intl.NumberFormat('id-ID').format(data.harga_diajukan)}</th></tr>
-                        </table>
+                <div class="info-section mb-0">
+                    <div class="lbl-muted">Spesifikasi Kendaraan</div>
+                    <div class="val-light mb-2">${data.merek || '-'} ${data.model || '-'}</div>
+                    <div class="row mb-2">
+                        <div class="col-4"><div class="lbl-muted">Tahun</div><div class="small text-white">${data.tahun || '-'}</div></div>
+                        <div class="col-4"><div class="lbl-muted">Warna</div><div class="small text-white">${data.warna || '-'}</div></div>
+                        <div class="col-4"><div class="lbl-muted">Transmisi</div><div class="small text-white">${data.transmisi || '-'}</div></div>
                     </div>
+                    <div class="lbl-muted">Deskripsi</div>
+                    <div class="small text-secondary">${data.deskripsi || '-'}</div>
                 </div>
             </div>
             <div class="col-md-6">
-                <div class="card">
-                    <div class="card-body">
-                        <h6><i class="bi bi-image"></i> Foto Mobil</h6>
-                        ${fotoHtml}
-                    </div>
-                </div>
-                <div class="card mt-2">
-                    <div class="card-body">
-                        <h6><i class="bi bi-card-text"></i> Deskripsi</h6>
-                        <p>${data.deskripsi || '-'}</p>
-                    </div>
+                <div class="info-section h-100 d-flex flex-column justify-content-center align-items-center text-center">
+                    ${fotoHtml}
                 </div>
             </div>
         </div>
+
+        <div class="info-section mt-3">
+            <div class="lbl-muted mb-2">Checklist Inspeksi Kerusakan (Klik untuk potong harga)</div>
+            <div class="row">${checklistHtml}</div>
+        </div>
+
+        <div class="harga-box">
+            <div class="row mb-2">
+                <div class="col-6">
+                    <div class="lbl-muted">Harga Diajukan Penjual</div>
+                    <div class="harga-strike">Rp ${new Intl.NumberFormat('id-ID').format(hargaAwal)}</div>
+                </div>
+                <div class="col-6">
+                    <div class="lbl-muted">Total Potongan Inspeksi</div>
+                    <div class="text-danger fw-bold fs-5" id="totalPenguranganDisplay">-Rp ${new Intl.NumberFormat('id-ID').format(totalPengurangan)}</div>
+                </div>
+            </div>
+            <hr class="border-secondary my-2">
+            <div class="row">
+                <div class="col-6">
+                    <div class="lbl-muted">Harga Deal Penjual</div>
+                    <div class="harga-deal" id="hargaBeliDisplay">Rp ${new Intl.NumberFormat('id-ID').format(hargaBeli)}</div>
+                </div>
+                <div class="col-6">
+                    <div class="lbl-muted">Harga Jual Showroom (+Rp 3 Jt)</div>
+                    <div class="fw-bold fs-4" style="color: var(--ex-purple, #8b84f8);">Rp ${new Intl.NumberFormat('id-ID').format(hargaJual)}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex gap-2 mt-4">
+            <button type="button" class="btn btn-success w-100 fw-semibold" onclick="setujui()">Setujui & Masuk Katalog</button>
+            <button type="button" class="btn btn-outline-danger w-100 fw-semibold" onclick="showTolak()">Tolak Pengajuan</button>
+        </div>
     `;
-    document.getElementById('detailPenawaranContent').innerHTML = html;
-    new bootstrap.Modal(document.getElementById('detailPenawaranModal')).show();
+    
+    currentId = data.id;
+    currentHargaAwal = hargaAwal;
+    currentHargaBeli = hargaBeli;
+    new bootstrap.Modal(document.getElementById('modalDetail')).show();
 }
 
-function toggleChecklist(penjualanId, kerusakanId, pengurangan) {
+function toggleItem(penjualanId, kerusakanId, pengurangan) {
     let icon = document.getElementById(`icon-${penjualanId}-${kerusakanId}`);
-    let isChecked = icon.classList.contains('bi-check-square');
+    let isChecked = icon.classList.contains('bi-check-square-fill');
     
     if (isChecked) {
-        icon.classList.remove('bi-check-square');
-        icon.classList.add('bi-square');
-        delete selectedChecklist[kerusakanId];
+        icon.classList.remove('bi-check-square-fill', 'text-warning');
+        icon.classList.add('bi-square', 'text-secondary');
+        delete currentSelectedKerusakan[kerusakanId];
     } else {
-        icon.classList.remove('bi-square');
-        icon.classList.add('bi-check-square');
-        selectedChecklist[kerusakanId] = pengurangan;
+        icon.classList.remove('bi-square', 'text-secondary');
+        icon.classList.add('bi-check-square-fill', 'text-warning');
+        currentSelectedKerusakan[kerusakanId] = parseFloat(pengurangan);
     }
     
-    // Hitung total pengurangan
-    let total = Object.values(selectedChecklist).reduce((a, b) => a + b, 0);
+    let totalPengurangan = 0;
+    for (let id in currentSelectedKerusakan) totalPengurangan += currentSelectedKerusakan[id];
+    let hargaBeliBaru = currentHargaAwal - totalPengurangan;
+    currentHargaBeli = hargaBeliBaru;
     
-    // Tampilkan pengurangan
-    document.getElementById(`total-pengurangan-display-${penjualanId}`).innerText = new Intl.NumberFormat('id-ID').format(total);
-    document.getElementById(`total-pengurangan-${penjualanId}`).innerHTML = `Pengurangan: -Rp ${new Intl.NumberFormat('id-ID').format(total)}`;
-    document.getElementById(`pengurangan_display_${penjualanId}`).innerHTML = `<span class="text-danger">-Rp ${new Intl.NumberFormat('id-ID').format(total)}</span>`;
+    document.getElementById('totalPenguranganDisplay').innerHTML = `-Rp ${new Intl.NumberFormat('id-ID').format(totalPengurangan)}`;
+    document.getElementById('hargaBeliDisplay').innerHTML = `Rp ${new Intl.NumberFormat('id-ID').format(hargaBeliBaru)}`;
     
-    // Hitung harga beli (harga diajukan - total pengurangan)
-    let hargaAwal = <?= json_encode(array_column($penawaran_pending, 'harga_diajukan', 'id')) ?>;
-    let hargaBeli = hargaAwal[penjualanId] - total;
-    
-    // Tampilkan harga beli
-    document.getElementById(`harga_beli_display_${penjualanId}`).innerHTML = `<span class="text-primary fw-bold">Rp ${new Intl.NumberFormat('id-ID').format(hargaBeli)}</span>`;
-    document.getElementById(`harga_beli_final_${penjualanId}`).value = new Intl.NumberFormat('id-ID').format(hargaBeli);
-    document.getElementById(`harga_beli_${penjualanId}`).value = hargaBeli;
-    
-    // Hitung harga jual (harga beli + keuntungan)
-    updateHargaJual(penjualanId);
+    fetch(window.location.href, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ 
+            update_checklist: '1', 
+            penjualan_id: penjualanId, 
+            kerusakan_id: kerusakanId, 
+            is_checked: isChecked ? '0' : '1' 
+        })
+    }).catch(err => console.error(err));
 }
 
-function updateHargaJual(penjualanId) {
-    let hargaBeli = document.getElementById(`harga_beli_${penjualanId}`).value;
-    let keuntungan = document.getElementById(`keuntungan_${penjualanId}`).value;
-    let hargaJual = parseInt(hargaBeli) + parseInt(keuntungan);
+function setujui() {
+    let hargaBeli = currentHargaBeli;
+    let hargaJual = currentHargaAwal + 3000000;
+    let totalPengurangan = currentHargaAwal - hargaBeli;
     
-    document.getElementById(`keuntungan_final_${penjualanId}`).value = new Intl.NumberFormat('id-ID').format(keuntungan);
-    document.getElementById(`keuntungan_input_${penjualanId}`).value = keuntungan;
-    
-    document.getElementById(`harga_jual_display_${penjualanId}`).innerHTML = `<span class="text-success fw-bold fs-5">Rp ${new Intl.NumberFormat('id-ID').format(hargaJual)}</span>`;
-    document.getElementById(`harga_jual_final_${penjualanId}`).value = new Intl.NumberFormat('id-ID').format(hargaJual);
+    Swal.fire({
+        title: 'Setujui Penjualan Mobil?',
+        background: '#161821',
+        color: '#f8fafc',
+        html: `
+            <div class="text-start small p-2" style="background: #1d202b; border-radius: 8px;">
+                <div class="d-flex justify-content-between mb-1"><span>Harga Diajukan:</span> <span>Rp ${new Intl.NumberFormat('id-ID').format(currentHargaAwal)}</span></div>
+                <div class="d-flex justify-content-between mb-1 text-danger"><span>Potongan Inspeksi:</span> <span>-Rp ${new Intl.NumberFormat('id-ID').format(totalPengurangan)}</span></div>
+                <hr class="border-secondary my-2">
+                <div class="d-flex justify-content-between fw-bold text-success mb-1"><span>Harga Deal Penjual:</span> <span>Rp ${new Intl.NumberFormat('id-ID').format(hargaBeli)}</span></div>
+                <div class="d-flex justify-content-between fw-bold" style="color: #8b84f8;"><span>Harga Jual Katalog:</span> <span>Rp ${new Intl.NumberFormat('id-ID').format(hargaJual)}</span></div>
+            </div>
+        `,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#22c55e',
+        cancelButtonColor: '#242736',
+        confirmButtonText: 'Ya, Setujui',
+        cancelButtonText: 'Batal'
+    }).then((result) => {
+        if (result.isConfirmed) {
+            let form = document.createElement('form');
+            form.method = 'POST';
+            form.innerHTML = `
+                <input type="hidden" name="verifikasi" value="1">
+                <input type="hidden" name="id" value="${currentId}">
+                <input type="hidden" name="harga_beli" value="${hargaBeli}">
+                <input type="hidden" name="keuntungan_toko" value="3000000">
+                <input type="hidden" name="harga_jual" value="${hargaJual}">
+                <input type="hidden" name="status" value="disetujui">
+            `;
+            document.body.appendChild(form);
+            form.submit();
+        }
+    });
+}
+
+function showTolak() {
+    Swal.fire({
+        title: 'Tolak Pengajuan Penjualan',
+        text: 'Masukkan alasan penolakan:',
+        input: 'textarea',
+        inputPlaceholder: 'Tulis alasan penolakan di sini...',
+        background: '#161821',
+        color: '#f8fafc',
+        showCancelButton: true,
+        confirmButtonColor: '#ef4444',
+        cancelButtonColor: '#242736',
+        confirmButtonText: 'Tolak Penjualan',
+        cancelButtonText: 'Batal'
+    }).then((result) => {
+        if (result.isConfirmed && result.value) {
+            let form = document.createElement('form');
+            form.method = 'POST';
+            form.innerHTML = `
+                <input type="hidden" name="verifikasi" value="1">
+                <input type="hidden" name="id" value="${currentId}">
+                <input type="hidden" name="status" value="ditolak">
+                <input type="hidden" name="catatan_admin" value="${result.value}">
+            `;
+            document.body.appendChild(form);
+            form.submit();
+        }
+    });
 }
 </script>
 
-<?php require_once 'footer.php'; ?>
+<?php
+ob_end_flush();
+require_once 'footer.php';
+?>
