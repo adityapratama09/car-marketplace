@@ -148,7 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['booking'])) {
         line-height: 1.2;
     }
 
-    /* INFO REKENING */
+    /* INFO REKENING TUNGGAL */
     .bank-box {
         background: var(--bg-input);
         border: 1px solid var(--border-subtle);
@@ -157,33 +157,36 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['booking'])) {
         margin-bottom: 22px;
     }
 
-    .bank-row {
+    .bank-single-card {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 8px 12px;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 16px;
         background: var(--bg-surface);
         border: 1px solid var(--border-subtle);
-        border-radius: 10px;
-        margin-bottom: 8px;
-        font-size: 13px;
+        border-radius: 12px;
     }
 
     .btn-copy-rek {
-        background: var(--bg-input);
-        border: 1px solid var(--border-subtle);
-        color: var(--text-muted);
-        border-radius: 8px;
-        padding: 3px 10px;
-        font-size: 11px;
-        font-weight: 600;
+        background: var(--accent-soft);
+        border: 1px solid rgba(249, 115, 22, 0.3);
+        color: var(--accent);
+        border-radius: 10px;
+        padding: 7px 14px;
+        font-size: 12px;
+        font-weight: 700;
         cursor: pointer;
         transition: all 0.2s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
     }
 
     .btn-copy-rek:hover {
-        border-color: var(--accent);
-        color: var(--accent);
+        background: var(--accent);
+        color: #ffffff;
     }
 
     /* WARNING STRIP */
@@ -392,7 +395,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['booking'])) {
     <a href="detail_mobil.php?id=<?= $id_mobil ?>" class="btn-back-soft">
         <i class="bi bi-arrow-left"></i> Kembali ke Detail Unit
     </a>
-    <span class="text-muted small fw-semibold">Langkah 1 dari 2 &bull; Pembayaran Booking Fee</span>
+    <span class="text-muted small fw-semibold">Langkah 1 dari 3 &bull; Pembayaran Bukti Pesanan (Booking)</span>
 </div>
 
 <?php if($error): ?>
@@ -463,7 +466,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['booking'])) {
             <div class="warning-strip d-flex align-items-start gap-2">
                 <i class="bi bi-exclamation-circle-fill text-danger mt-1 flex-shrink-0"></i>
                 <div>
-                    Anda memiliki batas waktu <strong>7 hari</strong> untuk menyelesaikan pembayaran setelah booking dikonfirmasi. Jika melewati batas waktu, pesanan otomatis hangus dan unit kembali ke katalog.
+                    Anda memiliki batas waktu <strong>1 minggu (7 hari)</strong> setelah booking dikonfirmasi untuk membayar <strong>DP 30%</strong> dan mengunggah <strong>foto KTP</strong> (Tunai / Transfer). Jika melewati batas waktu, bukti pesanan Rp 500.000 tidak dapat dikembalikan dan pesanan otomatis batal.
                 </div>
             </div>
             
@@ -473,26 +476,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['booking'])) {
                 <small class="text-muted d-block mt-1" style="font-size: 11.5px;">*Uang pemesanan untuk mengamankan unit dari pembeli lain</small>
             </div>
             
+            <!-- REKENING TUNGGAL -->
             <div class="bank-box">
                 <div class="fw-bold small mb-2" style="color: var(--text-main);">
-                    <i class="bi bi-bank me-1" style="color: var(--accent);"></i> Rekening Resmi Tujuan Transfer (a.n. PT MobilKu)
+                    <i class="bi bi-bank me-1" style="color: var(--accent);"></i> Rekening Resmi Tujuan Transfer
                 </div>
 
-                <div class="bank-row">
-                    <div><span class="fw-bold">BCA</span> &mdash; <span class="font-monospace">8880 1234 5678 9012</span></div>
-                    <button type="button" class="btn-copy-rek" onclick="salinRek('8880123456789012', this)">Salin</button>
-                </div>
-                <div class="bank-row">
-                    <div><span class="fw-bold">Mandiri</span> &mdash; <span class="font-monospace">8890 1234 5678 9012</span></div>
-                    <button type="button" class="btn-copy-rek" onclick="salinRek('8890123456789012', this)">Salin</button>
-                </div>
-                <div class="bank-row">
-                    <div><span class="fw-bold">BNI</span> &mdash; <span class="font-monospace">8860 1234 5678 9012</span></div>
-                    <button type="button" class="btn-copy-rek" onclick="salinRek('8860123456789012', this)">Salin</button>
-                </div>
-                <div class="bank-row mb-0">
-                    <div><span class="fw-bold">BRI</span> &mdash; <span class="font-monospace">8881 1234 5678 9012</span></div>
-                    <button type="button" class="btn-copy-rek" onclick="salinRek('8881123456789012', this)">Salin</button>
+                <div class="bank-single-card">
+                    <div>
+                        <div class="d-flex align-items-center gap-2 mb-1">
+                            <span class="badge" style="background: var(--accent-soft); color: var(--accent); font-weight: 700;">BCA</span>
+                            <span class="fw-bold font-monospace fs-6" style="color: var(--text-main);">8880 1234 5678 9012</span>
+                        </div>
+                        <div class="small text-muted">a.n. <strong>PT MobilKu Indonesia</strong> (Menerima transfer dari semua bank)</div>
+                    </div>
+                    <button type="button" class="btn-copy-rek" onclick="salinRek('8880123456789012', this)">
+                        <i class="bi bi-clipboard"></i> Salin Rekening
+                    </button>
                 </div>
             </div>
             
@@ -549,13 +549,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['booking'])) {
 <script>
 function salinRek(nomor, btn) {
     navigator.clipboard.writeText(nomor).then(function() {
-        const teksAsli = btn.innerText;
-        btn.innerText = 'Tersalin!';
-        btn.style.borderColor = 'var(--accent)';
-        btn.style.color = 'var(--accent)';
+        const htmlAsli = btn.innerHTML;
+        btn.innerHTML = '<i class="bi bi-check2"></i> Tersalin!';
+        btn.style.background = 'var(--accent)';
+        btn.style.color = '#ffffff';
         setTimeout(() => {
-            btn.innerText = teksAsli;
-            btn.style.borderColor = '';
+            btn.innerHTML = htmlAsli;
+            btn.style.background = '';
             btn.style.color = '';
         }, 1800);
     });
@@ -574,7 +574,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const countdownBox = document.getElementById('countdownBox');
     const countdownTimer = document.getElementById('countdownTimer');
 
-    // Pindahkan overlay ke <body> paling luar agar tidak terpengaruh posisi scroll/container manapun
     document.body.appendChild(notifModal);
 
     let isFormValid = false;
@@ -616,7 +615,6 @@ document.addEventListener('DOMContentLoaded', function() {
             e.preventDefault();
 
             if (!buktiInput.files || buktiInput.files.length === 0) {
-                // NOTIFIKASI GAGAL
                 countdownBox.style.display = 'none';
                 notifIconBox.className = 'notif-icon-box notif-icon-failed';
                 notifIcon.className = 'bi bi-x-lg';
@@ -630,7 +628,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     buktiInput.focus();
                 };
             } else {
-                // NOTIFIKASI BERHASIL + HITUNG MUNDUR 5 DETIK OTOMATIS KE KATALOG
                 let sisaDetik = 5;
                 countdownTimer.innerText = sisaDetik;
                 countdownBox.style.display = 'inline-flex';

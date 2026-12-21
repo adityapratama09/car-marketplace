@@ -3,7 +3,7 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 if (!isset($_SESSION['kurir_id'])) {
-    header("Location: login.php");
+    header("Location: ../login.php");
     exit();
 }
 require_once '../config/database.php';
@@ -139,7 +139,7 @@ $current_page = basename($_SERVER['PHP_SELF']);
             <a href="profil.php" class="nav-link <?= $current_page == 'profil.php' ? 'active' : '' ?>">
                 <i class="bi bi-person"></i> <span>Profil</span>
             </a>
-            <a href="logout.php" class="nav-link text-white">
+            <a href="../logout.php" class="nav-link text-white">
                 <i class="bi bi-box-arrow-right"></i> <span>Logout</span>
             </a>
         </nav>
@@ -154,7 +154,7 @@ $current_page = basename($_SERVER['PHP_SELF']);
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end">
                     <li><a class="dropdown-item" href="profil.php"><i class="bi bi-person"></i> Profil</a></li>
-                    <li><a class="dropdown-item" href="logout.php"><i class="bi bi-box-arrow-right"></i> Logout</a></li>
+                    <li><a class="dropdown-item" href="../logout.php"><i class="bi bi-box-arrow-right"></i> Logout</a></li>
                 </ul>
             </div>
         </div>

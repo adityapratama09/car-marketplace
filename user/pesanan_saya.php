@@ -12,14 +12,14 @@ if (!isset($_SESSION['user_id'])) {
 $user_id = $_SESSION['user_id'];
 
 // =========================================================================
-// CRON SIMULATOR: CEK DAN HANGUSKAN OTOMATIS JIKA LEWAT 7 HARI TANPA DP/LUNAS
+// CRON SIMULATOR: CEK DAN HANGUSKAN OTOMATIS JIKA LEWAT 7 HARI TANPA DP
 // =========================================================================
 try {
     $stmtCheck = $pdo->prepare("
         SELECT p.id, p.mobil_id 
         FROM pesanan p
         WHERE p.pembeli_id = ? 
-        AND p.status NOT IN ('hangus', 'selesai', 'batal', 'diproses')
+        AND p.status NOT IN ('hangus', 'selesai', 'batal', 'diproses', 'dipesan')
         AND p.tanggal_pesanan < DATE_SUB(NOW(), INTERVAL 7 DAY)
     ");
     $stmtCheck->execute([$user_id]);
@@ -39,8 +39,11 @@ try {
 // PROSES AJUKAN REFUND
 // =========================================================================
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['ajukan_refund'])) {
-    $pesanan_id = (int)$_POST['pesanan_id'];
-    $alasan = trim($_POST['alasan']);
+    $pesanan_id     = (int)$_POST['pesanan_id'];
+    $alasan_pilihan = trim($_POST['alasan_pilihan'] ?? '');
+    $alasan_lainnya = trim($_POST['alasan_lainnya'] ?? '');
+
+    $alasan = ($alasan_pilihan === 'Lainnya') ? $alasan_lainnya : $alasan_pilihan;
     
     $stmtCekHangus = $pdo->prepare("SELECT status FROM pesanan WHERE id = ?");
     $stmtCekHangus->execute([$pesanan_id]);
@@ -65,19 +68,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['ajukan_refund'])) {
               </div>";
     } else {
         echo "<div class='alert alert-danger rounded-3 border-0 shadow-sm mb-4'>
-                <i class='bi bi-exclamation-triangle-fill me-2'></i> Alasan klaim refund wajib diisi!
+                <i class='bi bi-exclamation-triangle-fill me-2'></i> Alasan klaim refund wajib dipilih atau diisi!
               </div>";
     }
 }
 
 // =========================================================================
-// LOGIKA UTAMA: HANYA TAMPILKAN PESANAN BOOKING YANG BELUM DIKONFIRMASI DP/LUNAS
-// Jika DP atau Pelunasan sudah dikonfirmasi admin ('diproses' atau 'selesai'),
-// pesanan otomatis pindah ke halaman Riwayat Pembayaran.
+// AMBIL PESANAN BOOKING YANG BELUM SELESAI DP/PELUNASAN
 // =========================================================================
 $stmt = $pdo->prepare("
     SELECT p.*, m.merek, m.model, m.tahun, m.transmisi, m.foto,
-           COALESCE(SUM(bayar.jumlah_bayar), 0) as total_terbayar,
+           COALESCE(SUM(CASE WHEN LOWER(bayar.status) IN ('dikonfirmasi', 'diterima', 'konfirmasi', 'disetujui', 'selesai', 'lunas') THEN bayar.jumlah_bayar ELSE 0 END), 0) as total_terbayar,
            (SELECT status FROM pembayaran WHERE pesanan_id = p.id ORDER BY id DESC LIMIT 1) as status_pembayaran_terakhir,
            (SELECT COUNT(*) FROM pembayaran WHERE pesanan_id = p.id) as jumlah_transaksi
     FROM pesanan p 
@@ -93,7 +94,6 @@ $pesanan = $stmt->fetchAll();
 ?>
 
 <style>
-    /* ========== KARTU PESANAN EDITORIAL ========== */
     .order-card-modern {
         background: var(--bg-surface);
         border: 1px solid var(--border-subtle);
@@ -103,12 +103,7 @@ $pesanan = $stmt->fetchAll();
         box-shadow: var(--card-shadow);
         transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.3s ease;
     }
-
-    .order-card-modern:hover {
-        border-color: var(--accent);
-        transform: translateY(-3px);
-    }
-
+    .order-card-modern:hover { border-color: var(--accent); transform: translateY(-3px); }
     .car-thumb-order {
         width: 115px;
         height: 85px;
@@ -118,21 +113,9 @@ $pesanan = $stmt->fetchAll();
         border: 1px solid var(--border-subtle);
         flex-shrink: 0;
     }
+    .order-title { font-size: 19px; font-weight: 800; color: var(--text-main); letter-spacing: -0.3px; }
+    .order-code { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 
-    .order-title {
-        font-size: 19px;
-        font-weight: 800;
-        color: var(--text-main);
-        letter-spacing: -0.3px;
-    }
-
-    .order-code {
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--text-muted);
-    }
-
-    /* BADGE STATUS */
     .pill-status {
         display: inline-flex;
         align-items: center;
@@ -142,30 +125,13 @@ $pesanan = $stmt->fetchAll();
         font-size: 12px;
         font-weight: 700;
     }
-
-    .pill-verified {
-        background: rgba(34, 197, 94, 0.14);
-        color: #4ade80;
-        border: 1px solid rgba(34, 197, 94, 0.28);
-    }
-
-    .pill-pending {
-        background: rgba(245, 158, 11, 0.14);
-        color: #fbbf24;
-        border: 1px solid rgba(245, 158, 11, 0.28);
-    }
-
-    .pill-rejected {
-        background: rgba(239, 68, 68, 0.14);
-        color: #f87171;
-        border: 1px solid rgba(239, 68, 68, 0.28);
-    }
-
+    .pill-verified { background: rgba(34, 197, 94, 0.14); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.28); }
+    .pill-pending  { background: rgba(245, 158, 11, 0.14); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.28); }
+    .pill-rejected { background: rgba(239, 68, 68, 0.14); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.28); }
     body.light-mode .pill-verified { color: #16a34a; }
     body.light-mode .pill-pending  { color: #d97706; }
     body.light-mode .pill-rejected { color: #dc2626; }
 
-    /* MINI STAT HARGA */
     .price-pill-box {
         background: var(--bg-input);
         border: 1px solid var(--border-subtle);
@@ -173,23 +139,9 @@ $pesanan = $stmt->fetchAll();
         border-radius: 14px;
         min-width: 145px;
     }
+    .price-pill-lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; display: block; margin-bottom: 2px; }
+    .price-pill-val { font-size: 15px; font-weight: 800; color: var(--text-main); }
 
-    .price-pill-lbl {
-        font-size: 11px;
-        color: var(--text-muted);
-        text-transform: uppercase;
-        font-weight: 600;
-        display: block;
-        margin-bottom: 2px;
-    }
-
-    .price-pill-val {
-        font-size: 15px;
-        font-weight: 800;
-        color: var(--text-main);
-    }
-
-    /* TIMER & INFO VERIFIKASI */
     .timer-strip {
         background: var(--accent-soft);
         border: 1px solid rgba(249, 115, 22, 0.25);
@@ -203,19 +155,9 @@ $pesanan = $stmt->fetchAll();
         flex-wrap: wrap;
         gap: 8px;
     }
-
-    .timer-strip-lbl {
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--text-main);
-    }
-
-    .timer-strip-val {
-        font-size: 13.5px;
-        font-weight: 800;
-        color: var(--accent);
-        font-variant-numeric: tabular-nums;
-    }
+    .timer-strip-lbl { font-size: 13px; font-weight: 600; color: var(--text-main); }
+    .timer-strip-val { font-size: 13.5px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .timer-deadline-date { font-size: 11.5px; color: var(--text-muted); display: block; margin-top: 2px; }
 
     .verify-strip {
         background: rgba(245, 158, 11, 0.1);
@@ -228,7 +170,6 @@ $pesanan = $stmt->fetchAll();
         font-size: 13px;
     }
 
-    /* RINGKASAN FINANSIAL */
     .finance-grid {
         background: var(--bg-input);
         border: 1px solid var(--border-subtle);
@@ -239,29 +180,10 @@ $pesanan = $stmt->fetchAll();
         gap: 16px;
         margin-bottom: 18px;
     }
+    .fin-lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 4px; }
+    .fin-val-paid { font-size: 18px; font-weight: 800; color: #22c55e; }
+    .fin-val-remain { font-size: 18px; font-weight: 800; color: var(--accent); }
 
-    .fin-lbl {
-        font-size: 11px;
-        color: var(--text-muted);
-        text-transform: uppercase;
-        font-weight: 700;
-        letter-spacing: 0.4px;
-        margin-bottom: 4px;
-    }
-
-    .fin-val-paid {
-        font-size: 18px;
-        font-weight: 800;
-        color: #22c55e;
-    }
-
-    .fin-val-remain {
-        font-size: 18px;
-        font-weight: 800;
-        color: var(--accent);
-    }
-
-    /* TOMBOL AKSI */
     .btn-amber-pill {
         background: var(--accent);
         color: #ffffff;
@@ -277,12 +199,7 @@ $pesanan = $stmt->fetchAll();
         transition: all 0.25s ease;
         box-shadow: 0 6px 16px rgba(249, 115, 22, 0.25);
     }
-
-    .btn-amber-pill:hover {
-        background: var(--accent-hover);
-        color: #ffffff;
-        transform: translateY(-2px);
-    }
+    .btn-amber-pill:hover { background: var(--accent-hover); color: #ffffff; transform: translateY(-2px); }
 
     .btn-outline-soft {
         background: var(--bg-input);
@@ -299,10 +216,21 @@ $pesanan = $stmt->fetchAll();
         transition: all 0.25s ease;
         cursor: pointer;
     }
+    .btn-outline-soft:hover { border-color: var(--accent); color: var(--accent); }
 
-    .btn-outline-soft:hover {
-        border-color: var(--accent);
-        color: var(--accent);
+    .btn-disabled-gray {
+        background: rgba(148, 163, 184, 0.14);
+        color: var(--text-muted);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 99px;
+        padding: 9px 18px;
+        font-size: 13px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        opacity: 0.65;
+        cursor: not-allowed;
     }
 
     .btn-outline-refund {
@@ -319,28 +247,53 @@ $pesanan = $stmt->fetchAll();
         transition: all 0.25s ease;
         cursor: pointer;
     }
+    .btn-outline-refund:hover { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
 
-    .btn-outline-refund:hover {
-        background: rgba(239, 68, 68, 0.16);
-        color: #ef4444;
+    .modal-editorial { background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--text-main); border-radius: 20px; }
+    .modal-editorial .modal-header { border-bottom: 1px solid var(--border-subtle); padding: 18px 22px; }
+    .modal-editorial .modal-footer { border-top: 1px solid var(--border-subtle); padding: 14px 22px; }
+
+    /* Pastikan modal refund selalu di atas backdrop & input/radio bisa diklik */
+    .modal-backdrop { z-index: 1050 !important; }
+    #refundModal { z-index: 1060 !important; }
+    #refundModal .modal-content,
+    #refundModal textarea,
+    #refundModal input[type="radio"] {
+        pointer-events: auto !important;
+        position: relative;
+        z-index: 1061 !important;
+    }
+    #refundModal textarea {
+        background: var(--bg-input) !important;
+        color: var(--text-main) !important;
+        border: 1px solid var(--border-subtle) !important;
+    }
+    #refundModal textarea:focus {
+        border-color: var(--accent) !important;
+        box-shadow: 0 0 0 0.2rem rgba(249, 115, 22, 0.2) !important;
     }
 
-    /* MODAL EDITORIAL */
-    .modal-editorial {
-        background: var(--bg-surface);
+    /* Styling Pilihan Radio Alasan Refund */
+    .refund-option {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: var(--bg-input);
         border: 1px solid var(--border-subtle);
         color: var(--text-main);
-        border-radius: 20px;
+        font-size: 13.5px;
+        cursor: pointer;
+        transition: border-color 0.2s ease, background 0.2s ease;
+        pointer-events: auto !important;
     }
-
-    .modal-editorial .modal-header {
-        border-bottom: 1px solid var(--border-subtle);
-        padding: 18px 22px;
-    }
-
-    .modal-editorial .modal-footer {
-        border-top: 1px solid var(--border-subtle);
-        padding: 14px 22px;
+    .refund-option:hover { border-color: var(--accent); }
+    .refund-option input[type="radio"] {
+        accent-color: var(--accent);
+        width: 16px;
+        height: 16px;
+        cursor: pointer;
     }
 
     @media (max-width: 768px) {
@@ -353,27 +306,30 @@ $pesanan = $stmt->fetchAll();
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4 reveal-up">
     <div>
         <h4 class="fw-bold m-0" style="color: var(--text-main);">Status Pesanan Saya</h4>
-        <p class="text-muted small m-0 mt-1">Pantau proses konfirmasi booking awal sebelum melanjutkan pembayaran DP / Pelunasan</p>
+        <p class="text-muted small m-0 mt-1">Pantau verifikasi booking awal sebelum melanjutkan pembayaran DP 30% + KTP &amp; Pelunasan</p>
     </div>
     <a href="riwayat_pembayaran.php" class="btn-outline-soft">
-        <i class="bi bi-receipt"></i> Riwayat & Cicilan Pembayaran &rarr;
+        <i class="bi bi-receipt"></i> Riwayat &amp; Pelunasan Pembayaran &rarr;
     </a>
 </div>
 
 <?php if(count($pesanan) > 0): ?>
     <?php foreach($pesanan as $idx => $p): 
-        $total_dibayar = $p['total_terbayar']; 
+        $total_dibayar   = $p['total_terbayar']; 
         $sisa_pembayaran = max(0, $p['total_harga'] - $total_dibayar);
-        $target_dp = $p['total_harga'] * 0.30;
-        $batas_timestamp = strtotime($p['tanggal_pesanan']) + (7 * 24 * 60 * 60);
+        $target_dp       = $p['total_harga'] * 0.30;
+
+        // Format ISO agar dibaca akurat oleh kalender/jam perangkat (laptop/HP)
+        $tgl_pesanan_iso = date('Y-m-d\TH:i:s', strtotime($p['tanggal_pesanan']));
 
         $is_booking_verified = ($p['status'] == 'dikonfirmasi');
-        $is_dp_pending = ($p['status'] == 'dipesan' && $p['status_pembayaran_terakhir'] == 'menunggu');
-        $is_rejected = ($p['status'] == 'ditolak');
+        $is_dp_pending       = ($p['status'] == 'dipesan' && $p['status_pembayaran_terakhir'] == 'menunggu');
+        $is_rejected         = ($p['status'] == 'ditolak');
+        $is_refund_pending   = (!empty($p['refund_status']) && strtolower($p['refund_status']) === 'pending');
+        $is_refund_rejected  = (!empty($p['refund_status']) && strtolower($p['refund_status']) === 'ditolak');
     ?>
     
     <div class="order-card-modern reveal-up" style="transition-delay: <?= $idx * 80 ?>ms;">
-        <!-- BAGIAN ATAS: UNIT & HARGA -->
         <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
             <div class="d-flex align-items-center gap-3 flex-wrap">
                 <?php if(!empty($p['foto']) && $p['foto'] != 'no-image.jpg'): ?>
@@ -394,7 +350,7 @@ $pesanan = $stmt->fetchAll();
                             </span>
                         <?php elseif ($is_dp_pending): ?>
                             <span class="pill-status pill-pending">
-                                <i class="bi bi-hourglass-split"></i> Menunggu Verifikasi DP / Pelunasan
+                                <i class="bi bi-hourglass-split"></i> Menunggu Verifikasi DP 30%
                             </span>
                         <?php elseif ($is_booking_verified): ?>
                             <span class="pill-status pill-verified">
@@ -406,9 +362,13 @@ $pesanan = $stmt->fetchAll();
                             </span>
                         <?php endif; ?>
 
-                        <?php if (!empty($p['refund_status']) && $p['refund_status'] == 'pending'): ?>
+                        <?php if ($is_refund_pending): ?>
                             <span class="pill-status pill-pending ms-1">
                                 <i class="bi bi-arrow-repeat"></i> Refund Diproses
+                            </span>
+                        <?php elseif ($is_refund_rejected): ?>
+                            <span class="pill-status pill-rejected ms-1">
+                                <i class="bi bi-x-circle"></i> Refund Ditolak Admin
                             </span>
                         <?php endif; ?>
                     </div>
@@ -427,13 +387,20 @@ $pesanan = $stmt->fetchAll();
             </div>
         </div>
 
-        <!-- BANNER STATUS / HITUNG MUNDUR -->
-        <?php if ($is_dp_pending): ?>
+        <?php if ($is_refund_pending): ?>
+            <div class="verify-strip d-flex align-items-start gap-3">
+                <i class="bi bi-arrow-repeat fs-4 text-warning flex-shrink-0"></i>
+                <div>
+                    <div class="fw-bold mb-1">Pengajuan Refund Sedang Ditinjau Admin</div>
+                    <div class="text-muted">Alasan: <strong><?= htmlspecialchars($p['alasan_refund'] ?? '-') ?></strong>. Tombol pembayaran DP 30% sementara dikunci hingga admin menyetujui atau menolak pengajuan refund Anda.</div>
+                </div>
+            </div>
+        <?php elseif ($is_dp_pending): ?>
             <div class="verify-strip d-flex align-items-start gap-3">
                 <i class="bi bi-shield-check fs-4 text-warning flex-shrink-0"></i>
                 <div>
-                    <div class="fw-bold mb-1">Bukti Pembayaran DP / Pelunasan Sedang Diverifikasi Admin</div>
-                    <div class="text-muted">Setelah disetujui admin, pesanan ini otomatis berpindah ke menu <strong>Riwayat Pembayaran</strong> untuk memantau cicilan atau status lunas Anda.</div>
+                    <div class="fw-bold mb-1">Bukti Pembayaran DP 30% Sedang Diverifikasi Admin</div>
+                    <div class="text-muted">Setelah disetujui admin, pengurusan STNK (2 minggu) &amp; BPKB (2 bulan) dimulai dan pesanan berpindah ke menu <strong>Riwayat Pembayaran</strong> untuk tahap pelunasan.</div>
                 </div>
             </div>
         <?php elseif (!$is_booking_verified && !$is_rejected): ?>
@@ -441,13 +408,16 @@ $pesanan = $stmt->fetchAll();
                 <i class="bi bi-shield-exclamation fs-4 text-warning flex-shrink-0"></i>
                 <div>
                     <div class="fw-bold mb-1">Bukti Transfer Booking Fee Sedang Ditinjau</div>
-                    <div class="text-muted">Admin sedang memeriksa bukti transfer booking fee Anda. Tombol pembayaran lanjutan akan terbuka otomatis setelah disetujui.</div>
+                    <div class="text-muted">Admin sedang memeriksa bukti transfer booking fee Anda. Tombol pembayaran DP 30% + upload KTP akan terbuka otomatis setelah disetujui.</div>
                 </div>
             </div>
         <?php elseif ($is_booking_verified): ?>
             <div class="timer-strip">
-                <span class="timer-strip-lbl"><i class="bi bi-clock-history me-1" style="color: var(--accent);"></i> Batas Waktu Penyelesaian Pembayaran (7 Hari)</span>
-                <span class="timer-strip-val countdown" data-batas="<?= $batas_timestamp ?>">Menghitung waktu...</span>
+                <div>
+                    <span class="timer-strip-lbl"><i class="bi bi-clock-history me-1" style="color: var(--accent);"></i> Batas Waktu Pembayaran DP 30% + KTP (7 Hari)</span>
+                    <span class="timer-deadline-date" data-tgl-pesanan="<?= $tgl_pesanan_iso ?>">Menyesuaikan kalender perangkat...</span>
+                </div>
+                <span class="timer-strip-val countdown" data-tgl-pesanan="<?= $tgl_pesanan_iso ?>">Menghitung waktu...</span>
             </div>
         <?php else: ?>
             <div class="alert alert-danger bg-danger bg-opacity-10 border-danger border-opacity-25 text-danger rounded-3 my-3 small">
@@ -455,7 +425,6 @@ $pesanan = $stmt->fetchAll();
             </div>
         <?php endif; ?>
 
-        <!-- RINGKASAN PEMBAYARAN -->
         <div class="finance-grid">
             <div>
                 <div class="fin-lbl">Dana Masuk Terverifikasi</div>
@@ -467,20 +436,28 @@ $pesanan = $stmt->fetchAll();
             </div>
         </div>
 
-        <!-- TOMBOL AKSI (AKTIF SETELAH BOOKING DIVERIFIKASI ADMIN) -->
         <?php if ($is_booking_verified): ?>
             <div class="d-flex justify-content-end align-items-center flex-wrap gap-2">
                 <a href="detail_pesanan.php?kode=<?= urlencode($p['kode_pesanan']) ?>&id=<?= $p['id'] ?>" class="btn-outline-soft">
                     <i class="bi bi-eye"></i> Detail Pesanan
                 </a>
 
-                <button type="button" class="btn-outline-refund" data-bs-toggle="modal" data-bs-target="#refundModal" data-id="<?= $p['id'] ?>">
-                    <i class="bi bi-arrow-left-right"></i> Ajukan Refund
-                </button>
+                <?php if ($is_refund_pending): ?>
+                    <button type="button" class="btn-disabled-gray" disabled>
+                        <i class="bi bi-hourglass-split"></i> Refund Diproses
+                    </button>
+                    <button type="button" class="btn-disabled-gray" disabled>
+                        <i class="bi bi-lock"></i> Bayar DP 30% + KTP
+                    </button>
+                <?php else: ?>
+                    <button type="button" class="btn-outline-refund" data-bs-toggle="modal" data-bs-target="#refundModal" data-id="<?= $p['id'] ?>">
+                        <i class="bi bi-arrow-left-right"></i> Ajukan Refund
+                    </button>
 
-                <a href="form_pembayaran.php?kode=<?= urlencode($p['kode_pesanan']) ?>&id=<?= $p['id'] ?>" class="btn-amber-pill">
-                    <i class="bi bi-credit-card"></i> Bayar Lanjutan
-                </a>
+                    <a href="form_pembayaran.php?kode=<?= urlencode($p['kode_pesanan']) ?>" class="btn-amber-pill">
+                        <i class="bi bi-credit-card"></i> Bayar DP 30% + KTP
+                    </a>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
     </div>
@@ -492,11 +469,11 @@ $pesanan = $stmt->fetchAll();
         </div>
         <h5 class="fw-bold" style="color: var(--text-main);">Tidak Ada Booking Menunggu Pembayaran</h5>
         <p class="text-muted small mx-auto mb-4" style="max-width: 440px;">
-            Pesanan yang DP atau Pelunasannya sudah dikonfirmasi admin otomatis berpindah ke halaman <strong>Riwayat Pembayaran</strong>.
+            Pesanan yang DP 30% atau Pelunasannya sudah dikonfirmasi admin otomatis berpindah ke halaman <strong>Riwayat &amp; Pelunasan Pembayaran</strong>.
         </p>
         <div class="d-flex justify-content-center gap-2 flex-wrap">
             <a href="riwayat_pembayaran.php" class="btn-amber-pill">
-                <i class="bi bi-receipt"></i> Lihat Riwayat & Cicilan
+                <i class="bi bi-receipt"></i> Lihat Riwayat &amp; Pelunasan
             </a>
             <a href="dashboard.php" class="btn-outline-soft">
                 <i class="bi bi-compass"></i> Jelajahi Katalog
@@ -506,19 +483,48 @@ $pesanan = $stmt->fetchAll();
 <?php endif; ?>
 
 <!-- MODAL POPUP REFUND -->
-<div class="modal fade" id="refundModal" tabindex="-1">
+<div class="modal fade" id="refundModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content modal-editorial">
             <div class="modal-header">
                 <h6 class="modal-title fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Pengajuan Pengembalian Dana</h6>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form method="POST">
                 <div class="modal-body p-4">
                     <input type="hidden" name="pesanan_id" id="modal_pesanan_id">
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold text-muted">Alasan Membatalkan Booking Unit <span class="text-danger">*</span></label>
-                        <textarea name="alasan" class="form-control" rows="4" required placeholder="Jelaskan alasan pembatalan pesanan Anda secara singkat..."></textarea>
+                    <label class="form-label small fw-semibold text-muted mb-2">
+                        Pilih alasan pembatalan booking unit <span class="text-danger">*</span>
+                    </label>
+
+                    <div class="d-flex flex-column gap-2 mb-3">
+                        <label class="refund-option">
+                            <input type="radio" name="alasan_pilihan" value="Berubah pikiran" required>
+                            <span>Berubah pikiran</span>
+                        </label>
+                        <label class="refund-option">
+                            <input type="radio" name="alasan_pilihan" value="Kendala dana / finansial">
+                            <span>Kendala dana / finansial</span>
+                        </label>
+                        <label class="refund-option">
+                            <input type="radio" name="alasan_pilihan" value="Ingin mengganti unit / tipe mobil lain">
+                            <span>Ingin mengganti unit / tipe mobil lain</span>
+                        </label>
+                        <label class="refund-option">
+                            <input type="radio" name="alasan_pilihan" value="Menemukan penawaran lain">
+                            <span>Menemukan penawaran lain</span>
+                        </label>
+                        <label class="refund-option">
+                            <input type="radio" name="alasan_pilihan" value="Lainnya" id="radio_alasan_lainnya">
+                            <span>Lainnya (tulis alasan sendiri)</span>
+                        </label>
+                    </div>
+
+                    <div id="box_alasan_lainnya" style="display: none;">
+                        <label for="input_alasan_refund" class="form-label small fw-semibold text-muted">
+                            Tuliskan alasan Anda <span class="text-danger">*</span>
+                        </label>
+                        <textarea id="input_alasan_refund" name="alasan_lainnya" class="form-control" rows="3" placeholder="Jelaskan alasan pembatalan pesanan Anda secara singkat..."></textarea>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -531,31 +537,94 @@ $pesanan = $stmt->fetchAll();
 </div>
 
 <script>
-document.getElementById('refundModal')?.addEventListener('show.bs.modal', function(event) {
-    const button = event.relatedTarget;
-    document.getElementById('modal_pesanan_id').value = button.getAttribute('data-id');
+document.addEventListener('DOMContentLoaded', function() {
+    const refundModalEl = document.getElementById('refundModal');
+    if (refundModalEl) {
+        // Pindahkan modal ke body agar tidak ketutup backdrop / terhalang transform parent
+        document.body.appendChild(refundModalEl);
+
+        const boxLainnya   = document.getElementById('box_alasan_lainnya');
+        const inputLainnya = document.getElementById('input_alasan_refund');
+        const radioList    = refundModalEl.querySelectorAll('input[name="alasan_pilihan"]');
+
+        function toggleLainnya() {
+            const isLainnya = document.getElementById('radio_alasan_lainnya').checked;
+            boxLainnya.style.display = isLainnya ? 'block' : 'none';
+            inputLainnya.required = isLainnya;
+            if (isLainnya) {
+                inputLainnya.focus();
+            } else {
+                inputLainnya.value = '';
+            }
+        }
+
+        radioList.forEach(function(radio) {
+            radio.addEventListener('change', toggleLainnya);
+        });
+
+        refundModalEl.addEventListener('show.bs.modal', function(event) {
+            const button = event.relatedTarget;
+            if (button) {
+                document.getElementById('modal_pesanan_id').value = button.getAttribute('data-id');
+            }
+            // Reset pilihan setiap kali modal dibuka
+            radioList.forEach(r => r.checked = false);
+            boxLainnya.style.display = 'none';
+            inputLainnya.required = false;
+            inputLainnya.value = '';
+        });
+    }
 });
 
-function hitungMundurSistem() {
-    var waktuSekarang = Math.floor(Date.now() / 1000);
+function formatTanggalPerangkat(dateObj) {
+    return dateObj.toLocaleDateString('id-ID', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+    }) + ' • ' + dateObj.toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+function hitungMundurKalenderPerangkat() {
+    const sekarang = new Date().getTime();
+
+    // Tampilkan tanggal jatuh tempo (7 hari dari tanggal pesanan) sesuai kalender perangkat
+    document.querySelectorAll('.timer-deadline-date').forEach(function(el) {
+        const tglIso = el.getAttribute('data-tgl-pesanan');
+        if (!tglIso) return;
+        const tglPesanan = new Date(tglIso);
+        const batasDate = new Date(tglPesanan.getTime() + (7 * 24 * 60 * 60 * 1000));
+        el.textContent = 'Jatuh tempo: ' + formatTanggalPerangkat(batasDate);
+    });
+
+    // Hitung mundur real-time berdasarkan jam perangkat
     document.querySelectorAll('.countdown').forEach(function(item) {
-        var batasWaktu = parseInt(item.getAttribute('data-batas'));
-        if (isNaN(batasWaktu)) return;
-        var sisaDetik = batasWaktu - waktuSekarang;
-        if (sisaDetik <= 0) {
+        const tglIso = item.getAttribute('data-tgl-pesanan');
+        if (!tglIso) return;
+
+        const batasWaktu = new Date(tglIso).getTime() + (7 * 24 * 60 * 60 * 1000);
+        const sisaMs = batasWaktu - sekarang;
+
+        if (sisaMs <= 0) {
             item.innerHTML = 'WAKTU HABIS';
-            setTimeout(function() { location.reload(); }, 1000);
             return;
         }
-        var d = Math.floor(sisaDetik / (24 * 60 * 60));
-        var h = Math.floor((sisaDetik % (24 * 60 * 60)) / (60 * 60));
-        var m = Math.floor((sisaDetik % (60 * 60)) / 60);
-        var s = sisaDetik % 60;
+
+        const totalDetik = Math.floor(sisaMs / 1000);
+        const d = Math.floor(totalDetik / (24 * 60 * 60));
+        const h = Math.floor((totalDetik % (24 * 60 * 60)) / (60 * 60));
+        const m = Math.floor((totalDetik % (60 * 60)) / 60);
+        const s = totalDetik % 60;
+
         item.innerHTML = d + ' hari ' + h + ' jam ' + m + ' menit ' + s + ' detik';
     });
 }
-setInterval(hitungMundurSistem, 1000);
-hitungMundurSistem();
+
+hitungMundurKalenderPerangkat();
+setInterval(hitungMundurKalenderPerangkat, 1000);
 </script>
 
 <?php require_once 'footer.php'; ?>

@@ -215,7 +215,7 @@ if (session_status() === PHP_SESSION_NONE) {
                 <ul class="nav-menu">
                     <li>
                         <a href="index.php" class="nav-link-custom <?= (basename($_SERVER['PHP_SELF']) == 'index.php' && !isset($_GET['section'])) ? 'active' : '' ?>">
-                            <i class="bi bi-grid"></i> Cari Mobil
+                            <i class="bi bi-grid"></i> Cari M
                         </a>
                     </li>
                     <li>

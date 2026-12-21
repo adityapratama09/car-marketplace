@@ -59,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['edit_mobil'])) {
         $stmt_old = $pdo->prepare("SELECT foto FROM mobil WHERE id = ?");
         $stmt_old->execute([$id]);
         $old_foto = $stmt_old->fetchColumn();
-        if ($old_foto && file_exists('../uploads/' . $old_foto)) {
+        if ($old_foto && $old_foto != 'no-image.jpg' && file_exists('../uploads/' . $old_foto)) {
             unlink('../uploads/' . $old_foto);
         }
 
@@ -85,27 +85,93 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['edit_mobil'])) {
     exit();
 }
 
-// ========== PROSES HAPUS MOBIL ==========
+// ========== PROSES HAPUS MOBIL (BLOKIR JIKA TERJUAL & TANGANI RELASI FK) ==========
 if (isset($_GET['hapus'])) {
-    $id = $_GET['hapus'];
-    $stmt_old = $pdo->prepare("SELECT foto FROM mobil WHERE id = ?");
-    $stmt_old->execute([$id]);
-    $old_foto = $stmt_old->fetchColumn();
-    if ($old_foto && file_exists('../uploads/' . $old_foto)) {
-        unlink('../uploads/' . $old_foto);
+    $id = (int)$_GET['hapus'];
+    $stmt_cek = $pdo->prepare("SELECT foto, status FROM mobil WHERE id = ?");
+    $stmt_cek->execute([$id]);
+    $data_mobil = $stmt_cek->fetch();
+
+    if (!$data_mobil) {
+        $_SESSION['error'] = "Data unit mobil tidak ditemukan!";
+        header("Location: mobil.php");
+        exit();
     }
 
-    $pdo->prepare("DELETE FROM mobil WHERE id = ?")->execute([$id]);
-    $_SESSION['success'] = "Unit mobil berhasil dihapus!";
+    if (strtolower(trim($data_mobil['status'])) === 'terjual') {
+        $_SESSION['error'] = "Unit yang sudah terjual tidak dapat dihapus!";
+        header("Location: mobil.php");
+        exit();
+    }
+
+    try {
+        $pdo->beginTransaction();
+
+        // Ambil semua pesanan yang terkait dengan mobil ini (misal yang batal/hangus)
+        $stmt_ps = $pdo->prepare("SELECT id FROM pesanan WHERE mobil_id = ?");
+        $stmt_ps->execute([$id]);
+        $pesanan_ids = $stmt_ps->fetchAll(PDO::FETCH_COLUMN);
+
+        if (!empty($pesanan_ids)) {
+            $placeholders = implode(',', array_fill(0, count($pesanan_ids), '?'));
+            // Hapus data turunan pesanan terlebih dahulu agar tidak kena Foreign Key error
+            $pdo->prepare("DELETE FROM pengiriman WHERE pesanan_id IN ($placeholders)")->execute($pesanan_ids);
+            $pdo->prepare("DELETE FROM pembayaran WHERE pesanan_id IN ($placeholders)")->execute($pesanan_ids);
+            $pdo->prepare("DELETE FROM pesanan WHERE id IN ($placeholders)")->execute($pesanan_ids);
+        }
+
+        // Hapus unit mobil dari tabel utama
+        $stmt_del = $pdo->prepare("DELETE FROM mobil WHERE id = ?");
+        $stmt_del->execute([$id]);
+
+        $pdo->commit();
+
+        // Hapus file foto fisik jika bukan foto default
+        $old_foto = $data_mobil['foto'];
+        if ($old_foto && $old_foto != 'no-image.jpg' && file_exists('../uploads/' . $old_foto)) {
+            unlink('../uploads/' . $old_foto);
+        }
+
+        $_SESSION['success'] = "Unit mobil berhasil dihapus secara permanen dari sistem dan katalog!";
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $_SESSION['error'] = "Gagal menghapus unit mobil: " . $e->getMessage();
+    }
+
     header("Location: mobil.php");
     exit();
 }
 
-// ========== FILTER & QUERY DATA MOBIL ==========
+// ========== FILTER & QUERY DATA MOBIL + DATA PENJUALAN ==========
 $search = $_GET['search'] ?? '';
 $filter_status = $_GET['status'] ?? 'all';
 
-$sql = "SELECT m.*, u.username as pemilik_nama FROM mobil m LEFT JOIN users u ON m.penjual_id = u.user_id WHERE 1=1";
+$sql = "
+    SELECT 
+        m.*, 
+        u.username as pemilik_nama,
+        ps.kode_pesanan,
+        ps.tanggal_pesanan,
+        ps.total_harga as harga_terjual,
+        ps.jenis_pembayaran,
+        ps.tenor,
+        ps.status as status_pesanan,
+        pb.username as pembeli_nama,
+        pb.email as pembeli_email,
+        pb.no_telp as pembeli_telp
+    FROM mobil m 
+    LEFT JOIN users u ON m.penjual_id = u.user_id 
+    LEFT JOIN pesanan ps ON ps.id = (
+        SELECT p2.id FROM pesanan p2 
+        WHERE p2.mobil_id = m.id 
+          AND p2.status NOT IN ('dibatalkan', 'ditolak', 'hangus')
+        ORDER BY p2.id DESC LIMIT 1
+    )
+    LEFT JOIN users pb ON ps.pembeli_id = pb.user_id
+    WHERE 1=1
+";
 $params = [];
 
 if (!empty($search)) {
@@ -273,6 +339,13 @@ $stat_terjual = $pdo->query("SELECT COUNT(*) FROM mobil WHERE status != 'tersedi
         border-color: var(--ex-purple) !important;
         box-shadow: 0 0 0 3px rgba(139, 132, 248, 0.15) !important;
     }
+
+    .detail-box-ex {
+        background-color: var(--ex-bg-input);
+        border: 1px solid var(--ex-border);
+        border-radius: 14px;
+        padding: 14px 16px;
+    }
 </style>
 
 <!-- HEADER HALAMAN -->
@@ -293,6 +366,14 @@ $stat_terjual = $pdo->query("SELECT COUNT(*) FROM mobil WHERE status != 'tersedi
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="alert"></button>
     </div>
     <?php unset($_SESSION['success']); ?>
+<?php endif; ?>
+
+<?php if(isset($_SESSION['error'])): ?>
+    <div class="alert alert-dismissible fade show rounded-4 border-0 mb-4" style="background: rgba(239, 68, 68, 0.18); color: #f87171;" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i><?= $_SESSION['error'] ?>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="alert"></button>
+    </div>
+    <?php unset($_SESSION['error']); ?>
 <?php endif; ?>
 
 <!-- BARIS METRIK MINI -->
@@ -354,14 +435,16 @@ $stat_terjual = $pdo->query("SELECT COUNT(*) FROM mobil WHERE status != 'tersedi
                     <th>Pemilik / Seller</th>
                     <th class="text-end">Harga Jual</th>
                     <th class="text-center">Status</th>
-                    <th class="text-center" width="130">Aksi</th>
+                    <th class="text-center" width="160">Aksi</th>
                 </tr>
             </thead>
             <tbody>
-                <?php foreach($mobil_list as $m): ?>
+                <?php foreach($mobil_list as $m): 
+                    $status_unit = strtolower(trim($m['status'] ?? ''));
+                ?>
                 <tr>
                     <td>
-                        <img src="../uploads/<?= !empty($m['foto']) ? $m['foto'] : 'no-image.jpg' ?>" alt="Mobil" class="car-thumb">
+                        <img src="../uploads/<?= !empty($m['foto']) ? htmlspecialchars($m['foto']) : 'no-image.jpg' ?>" alt="Mobil" class="car-thumb">
                     </td>
                     <td>
                         <div class="fw-bold text-white"><?= htmlspecialchars($m['merek'] . ' ' . $m['model']) ?></div>
@@ -382,28 +465,55 @@ $stat_terjual = $pdo->query("SELECT COUNT(*) FROM mobil WHERE status != 'tersedi
                         Rp <?= number_format($m['harga'], 0, ',', '.') ?>
                     </td>
                     <td class="text-center">
-                        <?php if($m['status'] == 'tersedia'): ?>
+                        <?php if($status_unit == 'tersedia'): ?>
                             <span class="badge-ex-available">Available</span>
-                        <?php elseif($m['status'] == 'pending'): ?>
+                        <?php elseif($status_unit == 'pending'): ?>
                             <span class="badge-ex-pending">Pending</span>
                         <?php else: ?>
                             <span class="badge-ex-sold"><?= ucfirst($m['status']) ?></span>
                         <?php endif; ?>
                     </td>
                     <td class="text-center text-nowrap">
-                        <button class="btn btn-sm rounded-3 me-1" style="background: var(--ex-bg-input); color: var(--ex-purple); border: 1px solid var(--ex-border);" 
-                                onclick='openEditModal(<?= htmlspecialchars(json_encode($m), ENT_QUOTES, "UTF-8") ?>)' title="Edit Unit">
-                            <i class="bi bi-pencil-square"></i>
-                        </button>
-                        <button class="btn btn-sm rounded-3" style="background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25);" 
-                                onclick="confirmHapus(<?= $m['id'] ?>, '<?= addslashes($m['merek'] . ' ' . $m['model']) ?>')" title="Hapus Unit">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        <?php if($status_unit == 'terjual'): ?>
+                            <button class="btn btn-sm rounded-3 px-3 d-inline-flex align-items-center gap-1" 
+                                    style="background: rgba(139, 132, 248, 0.16); color: var(--ex-purple); border: 1px solid rgba(139, 132, 248, 0.35); font-weight: 600;" 
+                                    onclick='openDetailPenjualanModal(<?= htmlspecialchars(json_encode($m), ENT_QUOTES, "UTF-8") ?>)' title="Lihat Detail Penjualan">
+                                <i class="bi bi-receipt-cutoff"></i> Detail Penjualan
+                            </button>
+                        <?php else: ?>
+                            <button class="btn btn-sm rounded-3 me-1" style="background: var(--ex-bg-input); color: var(--ex-purple); border: 1px solid var(--ex-border);" 
+                                    onclick='openEditModal(<?= htmlspecialchars(json_encode($m), ENT_QUOTES, "UTF-8") ?>)' title="Edit Unit">
+                                <i class="bi bi-pencil-square"></i>
+                            </button>
+                            <button class="btn btn-sm rounded-3" style="background: rgba(239, 68, 68, 0.12); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.25);" 
+                                    onclick="confirmHapus(<?= $m['id'] ?>, '<?= addslashes($m['merek'] . ' ' . $m['model']) ?>')" title="Hapus Unit">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        <?php endif; ?>
                     </td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
+    </div>
+</div>
+
+<!-- MODAL DETAIL PENJUALAN (UNTUK UNIT TERJUAL) -->
+<div class="modal fade" id="detailPenjualanModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content modal-content-ex">
+            <div class="modal-header modal-header-ex">
+                <h5 class="modal-title fw-bold text-white"><i class="bi bi-bag-check-fill me-2" style="color: #4ade80;"></i>Detail Penjualan Unit</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4" id="detailPenjualanBody"></div>
+            <div class="modal-footer modal-footer-ex justify-content-between">
+                <a href="#" id="btnKeDetailPesanan" class="btn btn-sm rounded-pill px-4" style="background: var(--ex-purple); color: #0d0e12; font-weight: 700; display: none;">
+                    <i class="bi bi-box-arrow-up-right me-1"></i> Buka Halaman Pesanan
+                </a>
+                <button type="button" class="btn btn-outline-secondary rounded-pill px-4 ms-auto" data-bs-dismiss="modal">Tutup</button>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -571,6 +681,89 @@ $(document).ready(function() {
         order: []
     });
 });
+
+function openDetailPenjualanModal(data) {
+    const hargaDeal = Number(data.harga_terjual || data.harga || 0);
+    const fotoUrl = '../uploads/' + (data.foto ? data.foto : 'no-image.jpg');
+    const skemaBayar = data.jenis_pembayaran === 'kredit' 
+        ? `Kredit (Tenor ${data.tenor || '-'} Bulan)` 
+        : (data.jenis_pembayaran ? 'Pembayaran Lunas (Cash / Transfer)' : 'Penjualan Langsung');
+
+    const tglTransaksi = data.tanggal_pesanan 
+        ? new Date(data.tanggal_pesanan).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : '-';
+
+    let html = `
+        <div class="d-flex align-items-center gap-3 p-3 rounded-4 mb-3 detail-box-ex">
+            <img src="${fotoUrl}" alt="Mobil" style="width: 110px; height: 76px; object-fit: cover; border-radius: 12px; border: 1px solid var(--ex-border);">
+            <div>
+                <span class="badge-ex-sold mb-1 d-inline-block">TERJUAL</span>
+                <h5 class="fw-bold text-white mb-1">${data.merek} ${data.model} (${data.tahun})</h5>
+                <div class="small" style="color: var(--ex-text-muted);">
+                    ${data.transmisi || '-'} &bull; ${data.bahan_bakar || 'Bensin'} &bull; ${new Intl.NumberFormat('id-ID').format(data.kilometer || 0)} km &bull; Warna ${data.warna || '-'}
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-6">
+                <div class="detail-box-ex h-100">
+                    <div class="small text-uppercase fw-bold mb-2" style="color: var(--ex-purple); letter-spacing: 0.5px;">Informasi Transaksi</div>
+                    <div class="mb-2">
+                        <small class="d-block" style="color: var(--ex-text-muted);">Kode Pesanan</small>
+                        <span class="fw-bold text-white">${data.kode_pesanan ? '#' + data.kode_pesanan : 'Manual / Offline'}</span>
+                    </div>
+                    <div class="mb-2">
+                        <small class="d-block" style="color: var(--ex-text-muted);">Tanggal Transaksi</small>
+                        <span class="fw-semibold text-white">${tglTransaksi}</span>
+                    </div>
+                    <div class="mb-2">
+                        <small class="d-block" style="color: var(--ex-text-muted);">Skema Pembayaran</small>
+                        <span class="fw-semibold text-white">${skemaBayar}</span>
+                    </div>
+                    <div>
+                        <small class="d-block" style="color: var(--ex-text-muted);">Harga Terjual</small>
+                        <span class="fw-bold fs-5" style="color: #4ade80;">Rp ${new Intl.NumberFormat('id-ID').format(hargaDeal)}</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <div class="detail-box-ex h-100">
+                    <div class="small text-uppercase fw-bold mb-2" style="color: var(--ex-purple); letter-spacing: 0.5px;">Data Pembeli & Penjual</div>
+                    <div class="mb-2">
+                        <small class="d-block" style="color: var(--ex-text-muted);">Nama Pembeli</small>
+                        <span class="fw-bold text-white">${data.pembeli_nama || 'Pembeli Offline / Langsung'}</span>
+                    </div>
+                    <div class="mb-2">
+                        <small class="d-block" style="color: var(--ex-text-muted);">Email Pembeli</small>
+                        <span class="text-white">${data.pembeli_email || '-'}</span>
+                    </div>
+                    <div class="mb-2">
+                        <small class="d-block" style="color: var(--ex-text-muted);">No. Telepon Pembeli</small>
+                        <span class="text-white">${data.pembeli_telp || '-'}</span>
+                    </div>
+                    <div>
+                        <small class="d-block" style="color: var(--ex-text-muted);">Pemilik Awal / Seller</small>
+                        <span class="fw-semibold text-white">${data.pemilik_nama || 'Showroom HQ'}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.getElementById('detailPenjualanBody').innerHTML = html;
+
+    const btnDetailPesanan = document.getElementById('btnKeDetailPesanan');
+    if (data.kode_pesanan) {
+        btnDetailPesanan.href = 'detail_pesanan.php?kode=' + encodeURIComponent(data.kode_pesanan);
+        btnDetailPesanan.style.display = 'inline-block';
+    } else {
+        btnDetailPesanan.style.display = 'none';
+    }
+
+    new bootstrap.Modal(document.getElementById('detailPenjualanModal')).show();
+}
 
 function openEditModal(data) {
     document.getElementById('edit_id').value = data.id;

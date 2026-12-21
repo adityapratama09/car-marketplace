@@ -2,25 +2,27 @@
 $title = 'Riwayat Pengiriman';
 require_once 'header.php';
 
-$kurir_id = $_SESSION['kurir_id'];
+$kurir_user_id = (int)$_SESSION['user_id'];
 
-// Ambil semua pengiriman yang sudah selesai
+// Ambil semua pengiriman yang sudah selesai dan sudah memiliki foto bukti
 $stmt = $pdo->prepare("
     SELECT p.*, ps.kode_pesanan, ps.total_harga, 
-           u.username as pembeli_nama, u.alamat, u.no_telp
+           u.username as pembeli_nama, u.alamat, u.no_telp,
+           m.merek, m.model, m.tahun
     FROM pengiriman p
     JOIN pesanan ps ON p.pesanan_id = ps.id
     JOIN users u ON ps.pembeli_id = u.user_id
-    WHERE p.kurir_id = ? AND p.status = 'selesai'
+    JOIN mobil m ON ps.mobil_id = m.id
+    WHERE p.kurir_id = ? 
+      AND p.status = 'selesai'
+      AND p.foto_bukti IS NOT NULL 
+      AND p.foto_bukti != ''
     ORDER BY p.tgl_sampai DESC
 ");
-$stmt->execute([$kurir_id]);
+$stmt->execute([$kurir_user_id]);
 $riwayat = $stmt->fetchAll();
 
-// Statistik
-$stmt = $pdo->prepare("SELECT COUNT(*) FROM pengiriman WHERE kurir_id = ? AND status = 'selesai'");
-$stmt->execute([$kurir_id]);
-$total_selesai = $stmt->fetchColumn();
+$total_selesai = count($riwayat);
 ?>
 
 <style>
@@ -65,22 +67,27 @@ $total_selesai = $stmt->fetchColumn();
         <?php if(count($riwayat) > 0): ?>
             <?php foreach($riwayat as $r): ?>
             <div class="riwayat-card">
-                <div class="row">
+                <div class="row align-items-center">
                     <div class="col-md-3">
-                        <div class="fw-bold"><?= $r['kode_pengiriman'] ?></div>
-                        <small class="text-muted"><?= date('d/m/Y H:i', strtotime($r['tgl_sampai'])) ?></small>
+                        <div class="fw-bold"><?= htmlspecialchars($r['kode_pengiriman']) ?></div>
+                        <small class="text-muted"><?= $r['tgl_sampai'] ? date('d/m/Y H:i', strtotime($r['tgl_sampai'])) : '-' ?></small>
                     </div>
                     <div class="col-md-3">
-                        <div><strong>Pesanan:</strong> <?= $r['kode_pesanan'] ?></div>
+                        <div><strong>Pesanan:</strong> <?= htmlspecialchars($r['kode_pesanan']) ?></div>
+                        <div><strong>Unit:</strong> <?= htmlspecialchars($r['merek'] . ' ' . $r['model']) ?></div>
                         <div><strong>Pembeli:</strong> <?= htmlspecialchars($r['pembeli_nama']) ?></div>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <div><strong>Alamat:</strong></div>
                         <small><?= htmlspecialchars(substr($r['alamat_pengiriman'], 0, 60)) ?>...</small>
                     </div>
-                    <div class="col-md-2 text-end">
-                        <span class="badge bg-success"><i class="bi bi-check-circle"></i> Selesai</span>
-                        <div><small class="text-muted">Telp: <?= $r['no_telp'] ?></small></div>
+                    <div class="col-md-3 text-end">
+                        <div class="mb-1">
+                            <span class="badge bg-success"><i class="bi bi-check-circle"></i> Selesai</span>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-success" onclick="lihatFotoBukti('../uploads/bukti_pengiriman/<?= htmlspecialchars($r['foto_bukti'], ENT_QUOTES) ?>', '<?= htmlspecialchars($r['kode_pengiriman'], ENT_QUOTES) ?>')">
+                            <i class="bi bi-image"></i> Foto Bukti
+                        </button>
                     </div>
                 </div>
             </div>
@@ -94,5 +101,28 @@ $total_selesai = $stmt->fetchColumn();
         <?php endif; ?>
     </div>
 </div>
+
+<!-- MODAL LIHAT FOTO BUKTI -->
+<div class="modal fade" id="modalLihatBukti" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="judulLihatBukti">Foto Bukti Pengiriman</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body text-center">
+                <img id="imgLihatBukti" src="" alt="Foto Bukti" class="img-fluid rounded border" style="max-height: 380px;">
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function lihatFotoBukti(url, kode) {
+    document.getElementById('judulLihatBukti').innerText = 'Foto Bukti - ' + kode;
+    document.getElementById('imgLihatBukti').src = url;
+    new bootstrap.Modal(document.getElementById('modalLihatBukti')).show();
+}
+</script>
 
 <?php require_once 'footer.php'; ?>

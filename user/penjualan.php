@@ -346,28 +346,52 @@ foreach ($penawaran as $key => $p) {
         color: var(--accent);
     }
 
-    /* ========== MODAL & METHOD SELECTOR ========== */
+    /* ========== MODAL SOLID ANTI PUDAR & ANTI TERTINDIH ========== */
+    #modalPencairan,
+    #modalDetail,
+    #modalDetailLunas,
+    #modalAlasan {
+        z-index: 999999 !important;
+    }
+
     .modal-editorial {
-        background: var(--bg-surface);
-        border: 1px solid var(--border-subtle);
-        color: var(--text-main);
-        border-radius: 20px;
+        background-color: #161821 !important;
+        border: 1px solid #2b3042 !important;
+        color: #f8fafc !important;
+        border-radius: 22px;
+        box-shadow: 0 25px 65px rgba(0, 0, 0, 0.85) !important;
+        opacity: 1 !important;
         overflow: hidden;
     }
 
+    body.light-mode .modal-editorial {
+        background-color: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        color: #0f172a !important;
+    }
+
     .modal-editorial .modal-header {
-        border-bottom: 1px solid var(--border-subtle);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         padding: 18px 22px;
     }
 
+    body.light-mode .modal-editorial .modal-header {
+        border-bottom: 1px solid #e2e8f0;
+    }
+
     .modal-editorial .modal-footer {
-        border-top: 1px solid var(--border-subtle);
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
         padding: 14px 22px;
     }
 
+    body.light-mode .modal-editorial .modal-footer {
+        border-top: 1px solid #e2e8f0;
+    }
+
     .method-card {
-        border: 1px solid var(--border-subtle);
-        background: var(--bg-input);
+        border: 1px solid #2b3042;
+        background-color: #1d202b;
+        color: #f8fafc;
         border-radius: 14px;
         padding: 14px 16px;
         margin-bottom: 10px;
@@ -375,8 +399,39 @@ foreach ($penawaran as $key => $p) {
         transition: all 0.2s ease;
     }
 
+    body.light-mode .method-card {
+        border: 1px solid #cbd5e1;
+        background-color: #f8fafc;
+        color: #0f172a;
+    }
+
     .method-card:hover {
         border-color: var(--accent);
+    }
+
+    .modal-box-inner {
+        background-color: #1d202b;
+        border: 1px solid #2b3042;
+    }
+
+    body.light-mode .modal-box-inner {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+
+    .modal-input-solid {
+        background-color: #161821 !important;
+        border: 1px solid #2f3547 !important;
+        color: #f8fafc !important;
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 13.5px;
+    }
+
+    body.light-mode .modal-input-solid {
+        background-color: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
+        color: #0f172a !important;
     }
 
     body.light-mode .btn-close-white {
@@ -650,12 +705,12 @@ foreach ($penawaran as $key => $p) {
 <?php endif; ?>
 
 <!-- MODAL ATUR PENCAIRAN DANA -->
-<div class="modal fade" id="modalPencairan" tabindex="-1">
+<div class="modal fade" id="modalPencairan" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-md modal-dialog-centered">
         <div class="modal-content modal-editorial">
             <div class="modal-header">
-                <h6 class="modal-title fw-bold"><i class="bi bi-wallet2 me-2" style="color: var(--accent);"></i>Atur Pencairan Dana</h6>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <h6 class="modal-title fw-bold m-0"><i class="bi bi-wallet2 me-2" style="color: var(--accent);"></i>Atur Pencairan Dana</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4" id="modalBody"></div>
         </div>
@@ -663,12 +718,12 @@ foreach ($penawaran as $key => $p) {
 </div>
 
 <!-- MODAL DETAIL PENAWARAN DITERIMA -->
-<div class="modal fade" id="modalDetail" tabindex="-1">
+<div class="modal fade" id="modalDetail" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-md">
         <div class="modal-content modal-editorial">
             <div class="modal-header">
-                <h6 class="modal-title fw-bold"><i class="bi bi-info-circle-fill me-2" style="color: var(--accent);"></i>Detail Penawaran Diterima</h6>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <h6 class="modal-title fw-bold m-0"><i class="bi bi-info-circle-fill me-2" style="color: var(--accent);"></i>Detail Penawaran Diterima</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4" id="modalDetailContent"></div>
             <div class="modal-footer">
@@ -679,19 +734,19 @@ foreach ($penawaran as $key => $p) {
 </div>
 
 <!-- MODAL DETAIL LUNAS -->
-<div class="modal fade" id="modalDetailLunas" tabindex="-1">
+<div class="modal fade" id="modalDetailLunas" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content modal-editorial" id="modalDetailLunasContent"></div>
     </div>
 </div>
 
 <!-- MODAL ALASAN TOLAK -->
-<div class="modal fade" id="modalAlasan" tabindex="-1">
+<div class="modal fade" id="modalAlasan" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content modal-editorial">
             <div class="modal-header">
-                <h6 class="modal-title fw-bold text-danger"><i class="bi bi-chat-dots me-2"></i>Alasan Penolakan</h6>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <h6 class="modal-title fw-bold text-danger m-0"><i class="bi bi-chat-dots me-2"></i>Alasan Penolakan</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
                 <p id="alasanText" class="mb-0 text-muted"></p>
@@ -721,6 +776,16 @@ document.addEventListener('DOMContentLoaded', function() {
 <?php endif; ?>
 
 <script>
+// Pindahkan semua modal langsung ke <body> paling luar agar tidak terjebak stacking context / backdrop
+document.addEventListener('DOMContentLoaded', function() {
+    ['modalPencairan', 'modalDetail', 'modalDetailLunas', 'modalAlasan'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) {
+            document.body.appendChild(el);
+        }
+    });
+});
+
 function bukaModal(data) {
     let hargaYangDiterima = data.harga_deal_penjual ? data.harga_deal_penjual : data.total_harga;
     let adaPotongan = data.harga_deal_penjual && data.harga_deal_penjual < data.total_harga;
@@ -729,7 +794,7 @@ function bukaModal(data) {
     
     let kerusakanHtml = '';
     if (adaPotongan && daftarKerusakan.length > 0) {
-        kerusakanHtml = '<div class="mt-3 p-3 rounded-3" style="background: rgba(239, 68, 68, 0.1); border-left: 4px solid #ef4444;">';
+        kerusakanHtml = '<div class="mt-3 p-3 rounded-3" style="background: rgba(239, 68, 68, 0.12); border-left: 4px solid #ef4444;">';
         kerusakanHtml += '<div class="fw-bold mb-2 text-danger small"><i class="bi bi-exclamation-triangle-fill me-1"></i> Rincian Penyesuaian Kondisi Unit:</div>';
         kerusakanHtml += '<ul class="mb-2 small" style="padding-left: 18px;">';
         for (let i = 0; i < daftarKerusakan.length; i++) {
@@ -740,16 +805,16 @@ function bukaModal(data) {
         kerusakanHtml += `<div class="small pt-2 border-top border-danger border-opacity-25">Total Pengurangan: <strong class="text-danger">-Rp ${new Intl.NumberFormat('id-ID').format(totalPengurangan)}</strong></div>`;
         kerusakanHtml += '</div>';
     } else if (adaPotongan) {
-        kerusakanHtml = '<div class="mt-3 p-3 rounded-3" style="background: rgba(239, 68, 68, 0.1); border-left: 4px solid #ef4444;">';
+        kerusakanHtml = '<div class="mt-3 p-3 rounded-3" style="background: rgba(239, 68, 68, 0.12); border-left: 4px solid #ef4444;">';
         kerusakanHtml += '<div class="fw-bold mb-1 text-danger small"><i class="bi bi-exclamation-triangle-fill me-1"></i> Penyesuaian Harga Inspeksi</div>';
         kerusakanHtml += '<p class="mb-0 small text-muted">Terdapat penyesuaian nilai jual berdasarkan hasil pengecekan fisik unit.</p>';
         kerusakanHtml += '</div>';
     }
     
     let html = `
-        <div class="mb-3 p-3 rounded-3" style="background: var(--bg-input); border: 1px solid var(--border-subtle);">
-            <div class="small text-muted mb-1">Kode Transaksi: <strong style="color: var(--text-main);">${data.kode_transaksi}</strong></div>
-            <div class="small text-muted mb-2">Unit Mobil: <strong style="color: var(--text-main);">${data.merek} ${data.model} (${data.tahun})</strong></div>
+        <div class="mb-3 p-3 rounded-3 modal-box-inner">
+            <div class="small text-muted mb-1">Kode Transaksi: <strong>${data.kode_transaksi}</strong></div>
+            <div class="small text-muted mb-2">Unit Mobil: <strong>${data.merek} ${data.model} (${data.tahun})</strong></div>
             <div class="small text-muted">Nominal Cair:</div>
             <div class="fw-bold fs-4" style="color: #22c55e;">Rp ${new Intl.NumberFormat('id-ID').format(hargaYangDiterima)}</div>
             ${adaPotongan ? `<small class="text-muted text-decoration-line-through d-block">Pengajuan awal: Rp ${new Intl.NumberFormat('id-ID').format(data.total_harga)}</small>` : ''}
@@ -776,10 +841,10 @@ function bukaModal(data) {
                 </div>
             </div>
         </div>
-        <div id="bankForm" style="display:none; background: var(--bg-input); border: 1px solid var(--border-subtle);" class="mb-3 p-3 rounded-3">
+        <div id="bankForm" style="display:none;" class="mb-3 p-3 rounded-3 modal-box-inner">
             <div class="mb-3">
                 <label class="form-label-clean">Pilih Bank Tujuan</label>
-                <select id="bankSelect" class="form-select input-editorial">
+                <select id="bankSelect" class="form-select modal-input-solid">
                     <option value="">-- Pilih Bank --</option>
                     <option value="BCA">BCA</option>
                     <option value="Mandiri">Mandiri</option>
@@ -789,7 +854,7 @@ function bukaModal(data) {
             </div>
             <div>
                 <label class="form-label-clean">Nomor Rekening</label>
-                <input type="text" id="noRekening" class="form-control input-editorial" placeholder="Masukkan nomor rekening aktif">
+                <input type="text" id="noRekening" class="form-control modal-input-solid" placeholder="Masukkan nomor rekening aktif">
             </div>
         </div>
         <form method="POST" onsubmit="return validasiMetode()">
@@ -801,7 +866,7 @@ function bukaModal(data) {
         </form>
     `;
     document.getElementById('modalBody').innerHTML = html;
-    new bootstrap.Modal(document.getElementById('modalPencairan')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalPencairan')).show();
 }
 
 function validasiMetode() {
@@ -826,20 +891,25 @@ function validasiMetode() {
 function pilihMetode(metode) {
     let bankForm = document.getElementById('bankForm');
     let metodeValue = document.getElementById('metodeValue');
-    document.getElementById('cardCash').style.borderColor = 'var(--border-subtle)';
-    document.getElementById('cardTransfer').style.borderColor = 'var(--border-subtle)';
-    document.getElementById('cardCash').style.background = 'var(--bg-input)';
-    document.getElementById('cardTransfer').style.background = 'var(--bg-input)';
+    const isLight = document.body.classList.contains('light-mode');
+    const defaultBg = isLight ? '#f8fafc' : '#1d202b';
+    const defaultBorder = isLight ? '#cbd5e1' : '#2b3042';
+
+    document.getElementById('cardCash').style.borderColor = defaultBorder;
+    document.getElementById('cardTransfer').style.borderColor = defaultBorder;
+    document.getElementById('cardCash').style.backgroundColor = defaultBg;
+    document.getElementById('cardTransfer').style.backgroundColor = defaultBg;
+
     if (metode == 'transfer') {
         bankForm.style.display = 'block';
         metodeValue.value = 'transfer';
-        document.getElementById('cardTransfer').style.borderColor = 'var(--accent)';
-        document.getElementById('cardTransfer').style.background = 'var(--accent-soft)';
+        document.getElementById('cardTransfer').style.borderColor = '#f97316';
+        document.getElementById('cardTransfer').style.backgroundColor = 'rgba(249, 115, 22, 0.14)';
     } else {
         bankForm.style.display = 'none';
         metodeValue.value = 'cash';
-        document.getElementById('cardCash').style.borderColor = 'var(--accent)';
-        document.getElementById('cardCash').style.background = 'var(--accent-soft)';
+        document.getElementById('cardCash').style.borderColor = '#f97316';
+        document.getElementById('cardCash').style.backgroundColor = 'rgba(249, 115, 22, 0.14)';
     }
 }
 
@@ -871,7 +941,7 @@ function detailPenawaranDiterima(data) {
                 ${adaPotongan ? '<small class="text-danger">(Setelah penyesuaian kondisi)</small>' : ''}
             </div>
         </div>
-        <div class="pt-3" style="border-top: 1px solid var(--border-subtle);">
+        <div class="pt-3" style="border-top: 1px solid rgba(255,255,255,0.1);">
             <div class="small text-muted">Metode Pencairan Dana</div>
             <div class="fw-bold">${data.metode_pembayaran_penjual || 'Belum diatur'}</div>
         </div>
@@ -881,12 +951,12 @@ function detailPenawaranDiterima(data) {
             <div class="fw-semibold">${data.bank_tujuan_penjual} - ${data.no_rekening_penjual}</div>
         </div>
         ` : ''}
-        <div class="mt-3 p-3 rounded-3 small" style="background: var(--accent-soft); color: var(--text-main);">
-            <i class="bi bi-info-circle me-1" style="color: var(--accent);"></i> Dana sedang dalam antrean pencairan oleh admin showroom.
+        <div class="mt-3 p-3 rounded-3 small" style="background: rgba(249, 115, 22, 0.14);">
+            <i class="bi bi-info-circle me-1" style="color: #f97316;"></i> Dana sedang dalam antrean pencairan oleh admin showroom.
         </div>
     `;
     document.getElementById('modalDetailContent').innerHTML = html;
-    new bootstrap.Modal(document.getElementById('modalDetail')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalDetail')).show();
 }
 
 function detailLunas(data) {
@@ -896,8 +966,8 @@ function detailLunas(data) {
     
     let html = `
         <div class="modal-header">
-            <h6 class="modal-title fw-bold"><i class="bi bi-check-circle-fill text-success me-2"></i>Detail Pencairan Dana</h6>
-            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            <h6 class="modal-title fw-bold m-0"><i class="bi bi-check-circle-fill text-success me-2"></i>Detail Pencairan Dana</h6>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body p-4">
             <div class="text-center mb-4">
@@ -908,7 +978,7 @@ function detailLunas(data) {
                 <p class="text-muted small mb-0">Pembayaran unit telah diselesaikan oleh admin MobilKu</p>
             </div>
             
-            <div class="p-3 rounded-3 mb-3" style="background: var(--bg-input); border: 1px solid var(--border-subtle);">
+            <div class="p-3 rounded-3 mb-3 modal-box-inner">
                 <div class="row g-2">
                     <div class="col-6">
                         <div class="small text-muted">Kode Transaksi</div>
@@ -921,7 +991,7 @@ function detailLunas(data) {
                 </div>
             </div>
             
-            <div class="p-3 rounded-3 mb-3" style="background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.25);">
+            <div class="p-3 rounded-3 mb-3" style="background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.25);">
                 <div class="row align-items-center">
                     <div class="col-7">
                         <div class="small text-muted">Unit Mobil</div>
@@ -935,7 +1005,7 @@ function detailLunas(data) {
                 </div>
             </div>
             
-            <div class="p-3 rounded-3" style="background: var(--bg-input); border: 1px solid var(--border-subtle);">
+            <div class="p-3 rounded-3 modal-box-inner">
                 <div class="small text-muted mb-1">Metode Pencairan</div>
                 <div class="fw-bold">${metodePencairan}</div>
                 ${data.bank_tujuan_penjual ? `<div class="small text-muted mt-2">Rekening Tujuan</div><div class="fw-semibold">${data.bank_tujuan_penjual} - ${data.no_rekening_penjual}</div>` : ''}
@@ -946,12 +1016,12 @@ function detailLunas(data) {
         </div>
     `;
     document.getElementById('modalDetailLunasContent').innerHTML = html;
-    new bootstrap.Modal(document.getElementById('modalDetailLunas')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalDetailLunas')).show();
 }
 
 function lihatAlasan(alasan) {
     document.getElementById('alasanText').textContent = alasan;
-    new bootstrap.Modal(document.getElementById('modalAlasan')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalAlasan')).show();
 }
 </script>
 

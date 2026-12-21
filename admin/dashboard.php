@@ -2,18 +2,20 @@
 $title = 'Dashboard Analytics';
 require_once 'header.php';
 
-// 1. METRIK BARIS 1
-$total_sales = $pdo->query("SELECT SUM(total_harga) FROM pesanan WHERE status = 'selesai'")->fetchColumn() ?: 0;
-$sales_today = $pdo->query("SELECT SUM(total_harga) FROM pesanan WHERE status = 'selesai' AND DATE(tanggal_pesanan) = CURDATE()")->fetchColumn() ?: 0;
+// 1. METRIK PEMASUKAN & PENGELUARAN
+$total_pemasukan = $pdo->query("SELECT SUM(jumlah_bayar) FROM pembayaran WHERE status = 'dikonfirmasi'")->fetchColumn() ?: 0;
+$pemasukan_hari_ini = $pdo->query("SELECT SUM(jumlah_bayar) FROM pembayaran WHERE status = 'dikonfirmasi' AND DATE(tanggal_bayar) = CURDATE()")->fetchColumn() ?: 0;
 
-$total_orders = $pdo->query("SELECT COUNT(*) FROM pesanan")->fetchColumn() ?: 0;
-$orders_today = $pdo->query("SELECT COUNT(*) FROM pesanan WHERE DATE(tanggal_pesanan) = CURDATE()")->fetchColumn() ?: 0;
+$total_pengeluaran = $pdo->query("SELECT SUM(CASE WHEN harga_deal_penjual > 0 THEN harga_deal_penjual ELSE total_harga END) FROM penjualan_mobil WHERE status_pembayaran_penjual = 'dibayar'")->fetchColumn() ?: 0;
+$pengeluaran_pending = $pdo->query("SELECT SUM(CASE WHEN harga_deal_penjual > 0 THEN harga_deal_penjual ELSE total_harga END) FROM penjualan_mobil WHERE status = 'selesai' AND (status_pembayaran_penjual IS NULL OR status_pembayaran_penjual != 'dibayar')")->fetchColumn() ?: 0;
+
+$saldo_bersih = $total_pemasukan - $total_pengeluaran;
 
 // Top 3 Merek Mobil di Showroom
 $top_brands = $pdo->query("SELECT merek, COUNT(*) as jumlah FROM mobil GROUP BY merek ORDER BY jumlah DESC LIMIT 3")->fetchAll();
 
 // 2. METRIK BILLING (PEMBAYARAN PEMBELI)
-$bayar_confirmed = $pdo->query("SELECT SUM(jumlah_bayar) FROM pembayaran WHERE status = 'dikonfirmasi'")->fetchColumn() ?: 0;
+$bayar_confirmed = $total_pemasukan;
 $bayar_pending = $pdo->query("SELECT SUM(jumlah_bayar) FROM pembayaran WHERE status = 'menunggu'")->fetchColumn() ?: 0;
 $bayar_rejected = $pdo->query("SELECT SUM(jumlah_bayar) FROM pembayaran WHERE status = 'ditolak'")->fetchColumn() ?: 0;
 $total_billing = $bayar_confirmed + $bayar_pending + $bayar_rejected;
@@ -27,32 +29,27 @@ $persen_tersedia = round(($unit_tersedia / $total_unit) * 100);
 $persen_terjual = round(($unit_terjual / $total_unit) * 100);
 
 $total_users = $pdo->query("SELECT COUNT(*) FROM users WHERE role != 'admin'")->fetchColumn() ?: 0;
+$total_orders = $pdo->query("SELECT COUNT(*) FROM pesanan")->fetchColumn() ?: 0;
 
-// 4. METRIK PENCAIRAN PENJUAL (AC OVERVIEW)
-$pencairan_selesai = $pdo->query("SELECT SUM(CASE WHEN harga_deal_penjual > 0 THEN harga_deal_penjual ELSE total_harga END) FROM penjualan_mobil WHERE status_pembayaran_penjual = 'dibayar'")->fetchColumn() ?: 0;
-$pencairan_pending = $pdo->query("SELECT SUM(CASE WHEN harga_deal_penjual > 0 THEN harga_deal_penjual ELSE total_harga END) FROM penjualan_mobil WHERE status = 'selesai' AND (status_pembayaran_penjual IS NULL OR status_pembayaran_penjual != 'dibayar')")->fetchColumn() ?: 0;
-$net_balance = max(0, $bayar_confirmed - $pencairan_selesai);
-
-// 5. DATA GRAFIK BULANAN (6 BULAN TERAKHIR)
+// 4. DATA GRAFIK PEMASUKAN VS PENGELUARAN (6 BULAN TERAKHIR)
 $chart_labels = [];
-$chart_data_selesai = [];
-$chart_data_semua = [];
+$chart_data_pemasukan = [];
+$chart_data_pengeluaran = [];
 for ($i = 5; $i >= 0; $i--) {
     $bulan = date('Y-m', strtotime("-$i months"));
     $chart_labels[] = date('M', strtotime("-$i months"));
     
-    $stmt1 = $pdo->prepare("SELECT SUM(total_harga) FROM pesanan WHERE status = 'selesai' AND DATE_FORMAT(tanggal_pesanan, '%Y-%m') = ?");
+    $stmt1 = $pdo->prepare("SELECT SUM(jumlah_bayar) FROM pembayaran WHERE status = 'dikonfirmasi' AND DATE_FORMAT(tanggal_bayar, '%Y-%m') = ?");
     $stmt1->execute([$bulan]);
-    $chart_data_selesai[] = ($stmt1->fetchColumn() ?: 0) / 1000000; // Dalam jutaan
+    $chart_data_pemasukan[] = ($stmt1->fetchColumn() ?: 0) / 1000000;
 
-    $stmt2 = $pdo->prepare("SELECT SUM(total_harga) FROM pesanan WHERE DATE_FORMAT(tanggal_pesanan, '%Y-%m') = ?");
+    $stmt2 = $pdo->prepare("SELECT SUM(CASE WHEN harga_deal_penjual > 0 THEN harga_deal_penjual ELSE total_harga END) FROM penjualan_mobil WHERE status_pembayaran_penjual = 'dibayar' AND DATE_FORMAT(COALESCE(tanggal_transaksi), '%Y-%m') = ?");
     $stmt2->execute([$bulan]);
-    $chart_data_semua[] = ($stmt2->fetchColumn() ?: 0) / 1000000;
+    $chart_data_pengeluaran[] = ($stmt2->fetchColumn() ?: 0) / 1000000;
 }
 ?>
 
 <style>
-    /* KARTU ANALYTICS ALA EXPT DARK */
     .ex-card {
         background-color: var(--ex-bg-card);
         border: 1px solid var(--ex-border);
@@ -95,7 +92,7 @@ for ($i = 5; $i >= 0; $i--) {
     }
 
     .ex-big-number {
-        font-size: 26px;
+        font-size: 25px;
         font-weight: 800;
         color: #ffffff;
         letter-spacing: -0.5px;
@@ -104,6 +101,12 @@ for ($i = 5; $i >= 0; $i--) {
 
     .ex-trend-up {
         color: var(--ex-green);
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .ex-trend-out {
+        color: var(--ex-orange);
         font-size: 12px;
         font-weight: 600;
     }
@@ -124,7 +127,6 @@ for ($i = 5; $i >= 0; $i--) {
         color: var(--ex-purple);
     }
 
-    /* TOP BRANDS LIST */
     .brand-row {
         display: flex;
         align-items: center;
@@ -147,7 +149,6 @@ for ($i = 5; $i >= 0; $i--) {
         justify-content: center;
     }
 
-    /* BILLING MINI GRID */
     .billing-label {
         font-size: 11.5px;
         color: var(--ex-text-muted);
@@ -163,7 +164,6 @@ for ($i = 5; $i >= 0; $i--) {
         display: inline-block;
     }
 
-    /* PROGRESS BAR CUSTOM */
     .ex-progress {
         height: 10px;
         background: var(--ex-bg-input);
@@ -181,7 +181,6 @@ for ($i = 5; $i >= 0; $i--) {
         border-radius: 50px;
     }
 
-    /* AC OVERVIEW ROWS */
     .ac-row {
         display: flex;
         align-items: center;
@@ -193,109 +192,101 @@ for ($i = 5; $i >= 0; $i--) {
     .ac-row:last-child { border-bottom: none; }
 </style>
 
-<!-- BARIS 1: TOTAL SALES, TOTAL ORDER, TOP BRANDS -->
+<!-- BARIS 1: PEMASUKAN, PENGELUARAN, SALDO BERSIH -->
 <div class="row g-3 mb-3">
-    <!-- KARTU 1: TOTAL SALES -->
+    <!-- KARTU 1: TOTAL PEMASUKAN -->
     <div class="col-lg-4">
         <div class="ex-card d-flex flex-column justify-content-between">
             <div>
                 <div class="ex-card-header">
                     <div class="ex-card-title">
-                        <span class="ex-icon-badge"><i class="bi bi-wallet2"></i></span> Total Sales
+                        <span class="ex-icon-badge" style="background: rgba(34, 197, 94, 0.15); color: #4ade80;"><i class="bi bi-arrow-down-left-circle"></i></span> Total Pemasukan
                     </div>
-                    <i class="bi bi-three-dots text-secondary"></i>
+                    <span class="badge rounded-pill" style="background: rgba(34, 197, 94, 0.15); color: #4ade80;">Dana Masuk</span>
                 </div>
-                <div class="ex-big-number">Rp <?= number_format($total_sales, 0, ',', '.') ?></div>
+                <div class="ex-big-number">Rp <?= number_format($total_pemasukan, 0, ',', '.') ?></div>
                 <div class="ex-trend-up">
-                    <i class="bi bi-arrow-up-right"></i> +Rp <?= number_format($sales_today, 0, ',', '.') ?> <span class="text-secondary fw-normal">today</span>
+                    <i class="bi bi-arrow-up-right"></i> +Rp <?= number_format($pemasukan_hari_ini, 0, ',', '.') ?> <span class="text-secondary fw-normal">hari ini</span>
                 </div>
             </div>
             <div>
-                <a href="laporan.php" class="ex-link-bottom">View Sale &rarr;</a>
+                <a href="pembayaran_pembeli.php" class="ex-link-bottom">Lihat Pembayaran Pembeli &rarr;</a>
             </div>
         </div>
     </div>
 
-    <!-- KARTU 2: TOTAL ORDER -->
+    <!-- KARTU 2: TOTAL PENGELUARAN -->
     <div class="col-lg-4">
         <div class="ex-card d-flex flex-column justify-content-between">
             <div>
                 <div class="ex-card-header">
                     <div class="ex-card-title">
-                        <span class="ex-icon-badge"><i class="bi bi-cart3"></i></span> Total Order
+                        <span class="ex-icon-badge" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24;"><i class="bi bi-arrow-up-right-circle"></i></span> Total Pengeluaran
                     </div>
-                    <i class="bi bi-three-dots text-secondary"></i>
+                    <span class="badge rounded-pill" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24;">Dana Keluar</span>
                 </div>
-                <div class="ex-big-number"><?= number_format($total_orders) ?></div>
-                <div class="ex-trend-up">
-                    <i class="bi bi-arrow-up-right"></i> +<?= number_format($orders_today) ?> <span class="text-secondary fw-normal">orders today</span>
+                <div class="ex-big-number">Rp <?= number_format($total_pengeluaran, 0, ',', '.') ?></div>
+                <div class="ex-trend-out">
+                    <i class="bi bi-clock-history"></i> Rp <?= number_format($pengeluaran_pending, 0, ',', '.') ?> <span class="text-secondary fw-normal">menunggu pencairan</span>
                 </div>
             </div>
             <div>
-                <a href="pesanan.php" class="ex-link-bottom">View Order &rarr;</a>
+                <a href="pembayaran_penjual.php" class="ex-link-bottom">Lihat Pencairan Penjual &rarr;</a>
             </div>
         </div>
     </div>
 
-    <!-- KARTU 3: TOP BRANDS -->
+    <!-- KARTU 3: SALDO BERSIH SHOWROOM -->
     <div class="col-lg-4">
-        <div class="ex-card">
-            <div class="ex-card-header">
-                <div class="ex-card-title">
-                    <span class="ex-icon-badge"><i class="bi bi-car-front"></i></span> Top Brands
-                </div>
-                <i class="bi bi-three-dots text-secondary"></i>
-            </div>
-            <div class="mt-2">
-                <?php if(count($top_brands) > 0): ?>
-                    <?php foreach($top_brands as $b): ?>
-                    <div class="brand-row">
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="brand-circle"><?= strtoupper(substr($b['merek'], 0, 1)) ?></span>
-                            <span class="text-white small fw-semibold"><?= htmlspecialchars($b['merek']) ?></span>
-                        </div>
-                        <span class="badge rounded-pill" style="background: var(--ex-bg-input); color: var(--ex-purple);"><?= $b['jumlah'] ?> Unit</span>
+        <div class="ex-card d-flex flex-column justify-content-between">
+            <div>
+                <div class="ex-card-header">
+                    <div class="ex-card-title">
+                        <span class="ex-icon-badge"><i class="bi bi-wallet2"></i></span> Saldo Bersih Showroom
                     </div>
-                    <?php endforeach; ?>
-                <?php else: ?>
-                    <div class="text-center text-secondary small py-4">Belum ada data merek mobil</div>
-                <?php endif; ?>
+                    <span class="badge rounded-pill" style="background: var(--ex-bg-input); color: var(--ex-purple);"><?= $total_orders ?> Order</span>
+                </div>
+                <div class="ex-big-number" style="color: <?= $saldo_bersih >= 0 ? '#4ade80' : '#f87171' ?>;">
+                    Rp <?= number_format($saldo_bersih, 0, ',', '.') ?>
+                </div>
+                <div class="small text-secondary">Selisih Pemasukan Terkonfirmasi & Pencairan Penjual</div>
+            </div>
+            <div>
+                <a href="laporan.php" class="ex-link-bottom">Buka Laporan Keuangan &rarr;</a>
             </div>
         </div>
     </div>
 </div>
 
-<!-- BARIS 2: STATISTICS (LINE CHART) & BILLING (DONUT SUMMARY) -->
+<!-- BARIS 2: GRAFIK PEMASUKAN VS PENGELUARAN & BILLING SUMMARY -->
 <div class="row g-3 mb-3">
-    <!-- STATISTICS GRAPH -->
     <div class="col-lg-7">
         <div class="ex-card">
             <div class="ex-card-header">
                 <div class="ex-card-title">
-                    <span class="ex-icon-badge"><i class="bi bi-graph-up"></i></span> Statistics
+                    <span class="ex-icon-badge"><i class="bi bi-graph-up"></i></span> Grafik Pemasukan vs Pengeluaran
                 </div>
                 <div class="d-flex align-items-center gap-3 small">
-                    <span class="text-white-50"><span class="dot-ind me-1" style="background: var(--ex-purple);"></span> Selesai (Jt)</span>
-                    <span class="text-white-50"><span class="dot-ind me-1" style="background: #ffffff;"></span> Semua Order (Jt)</span>
+                    <span class="text-white-50"><span class="dot-ind me-1" style="background: #22c55e;"></span> Pemasukan (Jt)</span>
+                    <span class="text-white-50"><span class="dot-ind me-1" style="background: #f59e0b;"></span> Pengeluaran (Jt)</span>
                 </div>
             </div>
             <div style="height: 210px;">
-                <canvas id="salesChart"></canvas>
+                <canvas id="cashflowChart"></canvas>
             </div>
         </div>
     </div>
 
-    <!-- BILLING SUMMARY -->
     <div class="col-lg-5">
         <div class="ex-card d-flex flex-column justify-content-between">
             <div>
                 <div class="ex-card-header">
                     <div class="ex-card-title">
-                        <span class="ex-icon-badge"><i class="bi bi-receipt-cutoff"></i></span> Billing
+                        <span class="ex-icon-badge"><i class="bi bi-receipt-cutoff"></i></span> Ringkasan Billing Pembeli
                     </div>
                     <a href="pembayaran_pembeli.php" class="small text-decoration-none" style="color: var(--ex-purple);">Details</a>
                 </div>
-                <small style="color: var(--ex-text-muted); font-size: 11px;">Total Pembayaran Masuk</small>
+                <small style="color: var(--ex-text-muted); font-size: 11px;">Status Seluruh Pembayaran Masuk</small>
             </div>
 
             <div class="row align-items-center my-2">
@@ -320,7 +311,6 @@ for ($i = 5; $i >= 0; $i--) {
                     </div>
                 </div>
 
-                <!-- DONUT CHART -->
                 <div class="col-5 position-relative d-flex justify-content-center">
                     <div style="width: 120px; height: 120px;">
                         <canvas id="billingDonut"></canvas>
@@ -335,9 +325,8 @@ for ($i = 5; $i >= 0; $i--) {
     </div>
 </div>
 
-<!-- BARIS 3: AUDIENCE / INVENTORY RATIO & AC OVERVIEW -->
+<!-- BARIS 3: INVENTORY & TOP BRANDS -->
 <div class="row g-3">
-    <!-- INVENTORY & AUDIENCE -->
     <div class="col-lg-8">
         <div class="ex-card">
             <div class="ex-card-header">
@@ -385,62 +374,60 @@ for ($i = 5; $i >= 0; $i--) {
         </div>
     </div>
 
-    <!-- AC OVERVIEW (ARUS KAS PENJUAL) -->
     <div class="col-lg-4">
         <div class="ex-card">
             <div class="ex-card-header">
                 <div class="ex-card-title">
-                    <span class="ex-icon-badge"><i class="bi bi-bank"></i></span> Ac Overview
+                    <span class="ex-icon-badge"><i class="bi bi-car-front"></i></span> Top Brands Showroom
                 </div>
-                <span style="font-size: 11px; color: var(--ex-text-muted);"><?= date('M Y') ?></span>
             </div>
-
             <div class="mt-2">
-                <div class="ac-row">
-                    <span class="text-white-50"><i class="bi bi-arrow-down-left-circle text-success me-2"></i>Dana Masuk</span>
-                    <strong class="text-white">Rp <?= number_format($bayar_confirmed, 0, ',', '.') ?></strong>
-                </div>
-                <div class="ac-row">
-                    <span class="text-white-50"><i class="bi bi-arrow-up-right-circle text-warning me-2"></i>Bayar Penjual</span>
-                    <strong class="text-white">Rp <?= number_format($pencairan_selesai, 0, ',', '.') ?></strong>
-                </div>
-                <div class="ac-row">
-                    <span class="text-white-50"><i class="bi bi-wallet text-info me-2"></i>Saldo Bersih</span>
-                    <strong style="color: var(--ex-purple);">Rp <?= number_format($net_balance, 0, ',', '.') ?></strong>
-                </div>
+                <?php if(count($top_brands) > 0): ?>
+                    <?php foreach($top_brands as $b): ?>
+                    <div class="brand-row">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="brand-circle"><?= strtoupper(substr($b['merek'], 0, 1)) ?></span>
+                            <span class="text-white small fw-semibold"><?= htmlspecialchars($b['merek']) ?></span>
+                        </div>
+                        <span class="badge rounded-pill" style="background: var(--ex-bg-input); color: var(--ex-purple);"><?= $b['jumlah'] ?> Unit</span>
+                    </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <div class="text-center text-secondary small py-4">Belum ada data merek mobil</div>
+                <?php endif; ?>
             </div>
         </div>
     </div>
 </div>
 
 <script>
-// LINE CHART (STATISTICS)
-const ctxSales = document.getElementById('salesChart').getContext('2d');
-new Chart(ctxSales, {
+const ctxCash = document.getElementById('cashflowChart').getContext('2d');
+new Chart(ctxCash, {
     type: 'line',
     data: {
         labels: <?= json_encode($chart_labels) ?>,
         datasets: [
             {
-                label: 'Pesanan Selesai (Juta Rp)',
-                data: <?= json_encode($chart_data_selesai) ?>,
-                borderColor: '#8b84f8',
-                backgroundColor: 'rgba(139, 132, 248, 0.12)',
+                label: 'Pemasukan (Juta Rp)',
+                data: <?= json_encode($chart_data_pemasukan) ?>,
+                borderColor: '#22c55e',
+                backgroundColor: 'rgba(34, 197, 94, 0.12)',
                 borderWidth: 2.5,
                 tension: 0.42,
                 fill: true,
-                pointBackgroundColor: '#8b84f8',
+                pointBackgroundColor: '#22c55e',
                 pointRadius: 3
             },
             {
-                label: 'Total Order Masuk (Juta Rp)',
-                data: <?= json_encode($chart_data_semua) ?>,
-                borderColor: '#e2e8f0',
-                borderWidth: 1.8,
-                borderDash: [4, 4],
+                label: 'Pengeluaran (Juta Rp)',
+                data: <?= json_encode($chart_data_pengeluaran) ?>,
+                borderColor: '#f59e0b',
+                backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                borderWidth: 2.2,
                 tension: 0.42,
-                fill: false,
-                pointRadius: 0
+                fill: true,
+                pointBackgroundColor: '#f59e0b',
+                pointRadius: 3
             }
         ]
     },
@@ -461,7 +448,6 @@ new Chart(ctxSales, {
     }
 });
 
-// DONUT CHART (BILLING)
 const ctxBilling = document.getElementById('billingDonut').getContext('2d');
 new Chart(ctxBilling, {
     type: 'doughnut',

@@ -1,10 +1,23 @@
 <?php
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 require_once 'config/database.php';
+
+// Ambil tujuan redirect jika ada (hanya izinkan URL relatif lokal agar aman)
+$redirect = $_GET['redirect'] ?? ($_POST['redirect'] ?? '');
+if (!empty($redirect) && (preg_match('/^https?:\/\//i', $redirect) || strpos($redirect, '//') === 0)) {
+    $redirect = '';
+}
+$back_url = !empty($redirect) ? $redirect : 'index.php';
 
 if (isset($_SESSION['user_id'])) {
     if ($_SESSION['role'] == 'admin') {
         header('Location: admin/dashboard.php');
+    } elseif ($_SESSION['role'] == 'kurir') {
+        header('Location: kurir/dashboard.php');
+    } elseif (!empty($redirect)) {
+        header('Location: ' . $redirect);
     } else {
         header('Location: user/dashboard.php');
     }
@@ -12,26 +25,23 @@ if (isset($_SESSION['user_id'])) {
 }
 
 $error = '';
+$register_success = $_SESSION['register_success'] ?? '';
+unset($_SESSION['register_success']);
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $login_input = trim($_POST['email']); // Mendukung input Email atau Username
     $password = $_POST['password'];
     
-    // Cek pengguna berdasarkan Email ATAU Username (Pembeli/Penjual/Admin)
     $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ? OR username = ?");
     $stmt->execute([$login_input, $login_input]);
     $user = $stmt->fetch();
     
-    // Cek password (support MD5 dan password_hash)
     if ($user) {
         $password_valid = false;
         
-        // Cek MD5
         if ($user['password'] == md5($password)) {
             $password_valid = true;
-        }
-        // Cek password_hash
-        elseif (password_verify($password, $user['password'])) {
+        } elseif (password_verify($password, $user['password'])) {
             $password_valid = true;
         }
         
@@ -39,10 +49,30 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $_SESSION['user_id'] = $user['user_id'];
             $_SESSION['username'] = $user['username'];
             $_SESSION['role'] = $user['role'];
-            $_SESSION['nama'] = $user['username']; // Pakai username sebagai nama
+            $_SESSION['nama'] = $user['username'];
             
             if ($user['role'] == 'admin') {
                 header('Location: admin/dashboard.php');
+            } elseif ($user['role'] == 'kurir') {
+                $stmt_kurir = $pdo->prepare("SELECT id, nama_lengkap FROM kurir WHERE user_id = ?");
+                $stmt_kurir->execute([$user['user_id']]);
+                $data_kurir = $stmt_kurir->fetch();
+
+                if ($data_kurir) {
+                    $_SESSION['kurir_id'] = $data_kurir['id'];
+                    $_SESSION['nama'] = $data_kurir['nama_lengkap'];
+                } else {
+                    $stmt_ins = $pdo->prepare("
+                        INSERT INTO kurir (user_id, nama_lengkap, no_telepon, kendaraan, plat_nomor, status) 
+                        VALUES (?, ?, ?, 'Mobil Towing', '-', 'aktif')
+                    ");
+                    $stmt_ins->execute([$user['user_id'], $user['username'], $user['no_telp'] ?? '-']);
+                    $_SESSION['kurir_id'] = $pdo->lastInsertId();
+                }
+
+                header('Location: kurir/dashboard.php');
+            } elseif (!empty($redirect)) {
+                header('Location: ' . $redirect);
             } else {
                 header('Location: user/dashboard.php');
             }
@@ -60,318 +90,228 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - MobilKu Platform</title>
-    
-    <!-- BOOTSTRAP 5 & BOOTSTRAP ICONS -->
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <title>Login — MobilKu Prestige Showroom</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    
     <style>
-        :root {
-            --primary: #00a884;
-            --primary-dark: #008f6b;
-            --bg-dark: #0f0f1a;
-            --bg-card: #11141a;
-            --bg-input: #1a1f2c;
-            --text-primary: #e0e0e0;
-            --text-secondary: #718096;
-            --border-color: #1f2633;
-        }
-        
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        
         body {
-            background: linear-gradient(135deg, #0a0a14 0%, #12121f 50%, #1a1a2e 100%);
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-family: 'Plus Jakarta Sans', sans-serif;
             min-height: 100vh;
-            color: var(--text-primary);
+            background-color: #07080c;
+            background-image:
+                radial-gradient(circle at 18% 25%, rgba(239, 68, 68, 0.14) 0%, transparent 45%),
+                radial-gradient(circle at 85% 80%, rgba(59, 130, 246, 0.10) 0%, transparent 45%);
+            color: #f8fafc;
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 20px 0;
-            transition: background 0.3s ease, color 0.3s ease;
-            position: relative;
+            padding: 28px 18px;
         }
-
-        /* LIGHT MODE TEMA */
-        body.light-mode {
-            --bg-card: #ffffff;
-            --bg-input: #f8f9fa;
-            --text-primary: #1a1a2e;
-            --text-secondary: #6c757d;
-            --border-color: #e0e0e0;
-            background: linear-gradient(135deg, #f0f4f8 0%, #e2e8f0 50%, #cbd5e1 100%);
+        .auth-shell {
+            width: 100%; max-width: 1060px; min-height: 640px; background: #101219;
+            border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 32px; padding: 14px;
+            display: grid; grid-template-columns: 1.05fr 0.95fr; box-shadow: 0 32px 70px rgba(0, 0, 0, 0.65);
+            animation: shellFade 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
-
-        /* CARD LOGIN MODERN */
-        .login-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 24px;
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
-            overflow: hidden;
-            transition: all 0.3s ease;
-            width: 100%;
-            max-width: 420px;
+        @keyframes shellFade { 0% { opacity: 0; transform: translateY(20px); } 100% { opacity: 1; transform: translateY(0); } }
+        .auth-visual-panel {
+            position: relative; border-radius: 24px; overflow: hidden; background-color: #0b0d13;
+            display: flex; flex-direction: column; justify-content: flex-end; padding: 28px; user-select: none;
         }
-        
-        .card-header-custom {
-            padding: 35px 25px 20px;
-            text-align: center;
-            background: transparent;
-            border-bottom: 1px solid var(--border-color);
+        .auth-visual-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; z-index: 0; }
+        .auth-visual-panel::before {
+            content: ''; position: absolute; inset: 0;
+            background: linear-gradient(180deg, rgba(7, 9, 14, 0.25) 0%, rgba(7, 9, 14, 0.15) 55%, rgba(7, 9, 14, 0.90) 100%);
+            pointer-events: none; z-index: 1;
         }
-
-        .car-icon-animated {
-            font-size: 38px;
-            color: var(--primary);
-            display: inline-block;
-            filter: drop-shadow(0 0 8px rgba(0, 168, 132, 0.4));
-            animation: moveCar 3s ease-in-out infinite;
+        .visual-bottom-bar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; }
+        .curator-info { display: flex; align-items: center; gap: 12px; }
+        .curator-avatar {
+            width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #ef4444 0%, #991b1b 100%);
+            border: 1.5px solid rgba(255, 255, 255, 0.25); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 17px; flex-shrink: 0;
         }
-        
-        @keyframes moveCar {
-            0% { transform: translateX(0px) scale(1); }
-            50% { transform: translateX(6px) scale(1.08); }
-            100% { transform: translateX(0px) scale(1); }
+        .curator-name { font-size: 14px; font-weight: 700; color: #ffffff; line-height: 1.2; }
+        .curator-role { font-size: 11.5px; color: rgba(255, 255, 255, 0.65); margin-top: 2px; }
+        .visual-arrows { display: flex; gap: 8px; }
+        .circle-arrow-btn {
+            width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.32);
+            background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(6px); color: #fff;
+            display: inline-flex; align-items: center; justify-content: center; text-decoration: none; font-size: 14px; transition: all 0.2s ease;
         }
-
-        .logo-text {
-            font-size: 26px;
-            font-weight: 800;
-            color: var(--text-primary);
-            letter-spacing: 0.5px;
-            margin-top: 8px;
+        .circle-arrow-btn:hover { border-color: #fff; background: rgba(255, 255, 255, 0.16); color: #fff; }
+        .auth-form-panel { padding: 34px 46px; display: flex; flex-direction: column; justify-content: space-between; }
+        .form-top-brand { display: flex; align-items: center; justify-content: space-between; }
+        .brand-logo-wrap { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+        .brand-crest-sm {
+            width: 38px; height: 38px; border-radius: 11px;
+            background: radial-gradient(circle at 25% 20%, rgba(239, 68, 68, 0.28) 0%, rgba(22, 25, 35, 0.96) 78%);
+            border: 1px solid rgba(239, 68, 68, 0.42); display: flex; align-items: center; justify-content: center; flex-shrink: 0;
         }
-        
-        .logo-text span {
-            color: var(--primary);
-            text-shadow: 0 0 5px rgba(0, 168, 132, 0.4);
+        .brand-mark-text { font-size: 18px; font-weight: 800; letter-spacing: 1.8px; color: #fff; text-transform: uppercase; line-height: 1; }
+        .brand-mark-text span { color: #ef4444; }
+        .brand-sub-mini { font-size: 8.5px; font-weight: 700; letter-spacing: 2px; color: #64748b; text-transform: uppercase; margin-top: 4px; display: block; }
+        .home-pill-btn {
+            font-size: 12px; font-weight: 600; color: #cbd5e1; text-decoration: none; padding: 6px 14px;
+            border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); background: #161923; transition: all 0.2s ease;
         }
-
-        .subtitle {
-            color: var(--text-secondary);
-            font-size: 13px;
+        .home-pill-btn:hover { border-color: rgba(255, 255, 255, 0.35); color: #fff; }
+        .form-center-wrap { width: 100%; max-width: 360px; margin: 24px auto; }
+        .auth-heading { font-size: 32px; font-weight: 800; letter-spacing: -0.6px; color: #fff; text-align: center; margin-bottom: 6px; }
+        .auth-subtitle { font-size: 13px; color: #94a3b8; text-align: center; margin-bottom: 28px; }
+        .input-dark-group { position: relative; margin-bottom: 15px; }
+        .input-dark {
+            width: 100%; background: #161923; border: 1px solid #262b3b; border-radius: 12px;
+            padding: 13px 42px 13px 16px; color: #f8fafc; font-size: 13.5px; font-weight: 500; outline: none; transition: all 0.25s ease;
         }
-
-        .card-body-custom {
-            padding: 30px;
+        .input-dark::placeholder { color: #64748b; }
+        .input-dark:focus { background: #1a1e2b; border-color: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15); }
+        .input-icon-end { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: #64748b; background: none; border: none; padding: 0; font-size: 15px; cursor: pointer; }
+        .input-icon-end:hover { color: #e2e8f0; }
+        .helper-row { display: flex; align-items: center; margin-bottom: 22px; font-size: 12px; color: #94a3b8; }
+        .btn-accent-pill {
+            width: 100%; padding: 13px 20px; border-radius: 999px; border: none;
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: #fff;
+            font-size: 14px; font-weight: 700; letter-spacing: 0.3px; box-shadow: 0 10px 24px rgba(239, 68, 68, 0.28);
+            transition: all 0.25s ease; cursor: pointer;
         }
-
-        /* FORM INPUT STYLING */
-        .form-label {
-            color: var(--text-primary);
-            font-weight: 600;
-            font-size: 13px;
-            margin-bottom: 6px;
+        .btn-accent-pill:hover { background: linear-gradient(135deg, #f87171 0%, #ef4444 100%); transform: translateY(-1.5px); }
+        .divider-or { display: flex; align-items: center; gap: 12px; margin: 20px 0; color: #475569; font-size: 11.5px; font-weight: 600; }
+        .divider-or::before, .divider-or::after { content: ''; flex: 1; height: 1px; background: #1f2433; }
+        .btn-secondary-pill {
+            width: 100%; padding: 11px 18px; border-radius: 999px; border: 1px solid #262b3b;
+            background: #161923; color: #e2e8f0; font-size: 13px; font-weight: 600; text-decoration: none;
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: all 0.2s ease;
         }
-
-        .input-group-text {
-            background: var(--bg-input);
-            border: 1px solid var(--border-color);
-            border-right: none;
-            color: var(--primary);
-            border-top-left-radius: 14px;
-            border-bottom-left-radius: 14px;
-        }
-
-        .form-control {
-            background: var(--bg-input);
-            border: 1px solid var(--border-color);
-            color: var(--text-primary);
-            padding: 12px 16px;
-            border-top-right-radius: 14px;
-            border-bottom-right-radius: 14px;
-            font-size: 14px;
-            transition: all 0.3s ease;
-        }
-
-        .form-control:focus {
-            background: var(--bg-input);
-            color: var(--text-primary);
-            border-color: var(--primary);
-            box-shadow: 0 0 0 0.25rem rgba(0, 168, 132, 0.15);
-        }
-
-        .form-control::placeholder {
-            color: var(--text-secondary);
-            opacity: 0.7;
-        }
-
-        /* BUTTON STYLING */
-        .btn-login {
-            background: var(--primary);
-            border: none;
-            color: white;
-            padding: 12px;
-            border-radius: 14px;
-            font-weight: 700;
-            font-size: 15px;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 15px rgba(0, 168, 132, 0.3);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-        }
-
-        .btn-login:hover {
-            background: var(--primary-dark);
-            color: white;
-            transform: translateY(-2px);
-            box-shadow: 0 8px 20px rgba(0, 168, 132, 0.4);
-        }
-
-        .link-register {
-            color: var(--primary);
-            text-decoration: none;
-            font-weight: 700;
-            transition: all 0.2s;
-        }
-
-        .link-register:hover {
-            color: var(--primary-dark);
-            text-decoration: underline;
-        }
-
-        /* TOGGLE THEME BUTTON */
-        .theme-toggle-fixed {
-            position: absolute;
-            top: 20px;
-            right: 20px;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid var(--border-color);
-            color: var(--text-primary);
-            padding: 10px 12px;
-            border-radius: 50%;
-            cursor: pointer;
-            transition: all 0.3s;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .theme-toggle-fixed:hover {
-            background: rgba(0, 168, 132, 0.2);
-            border-color: var(--primary);
-            transform: scale(1.08);
-        }
-
-        .btn-back {
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            color: var(--text-primary);
-            text-decoration: none;
-            font-size: 14px;
-            font-weight: 600;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid var(--border-color);
-            padding: 8px 16px;
-            border-radius: 30px;
-            transition: all 0.3s;
-        }
-
-        .btn-back:hover {
-            color: var(--primary);
-            border-color: var(--primary);
-            background: rgba(0, 168, 132, 0.1);
+        .btn-secondary-pill:hover { border-color: #475569; background: #1d2130; color: #fff; }
+        .switch-auth-text { text-align: center; font-size: 12.5px; color: #94a3b8; margin-top: 22px; }
+        .switch-auth-text a { color: #ef4444; font-weight: 700; text-decoration: none; }
+        .switch-auth-text a:hover { text-decoration: underline; }
+        .form-bottom-bar { text-align: center; font-size: 11.5px; color: #475569; }
+        @media (max-width: 880px) {
+            .auth-shell { grid-template-columns: 1fr; max-width: 480px; }
+            .auth-visual-panel { display: none; }
+            .auth-form-panel { padding: 32px 26px; }
         }
     </style>
 </head>
 <body>
-
-    <!-- TOMBOL KEMBALI KE BERANDA & TOGGLE TEMA -->
-    <a href="index.php" class="btn-back">
-        <i class="bi bi-arrow-left"></i> Beranda
-    </a>
-
-    <button class="theme-toggle-fixed" id="themeToggle" type="button" title="Ganti Mode Tema">
-        <i class="bi bi-moon-fill"></i>
-    </button>
-
-    <!-- CARD LOGIN -->
-    <div class="login-card">
-        <div class="card-header-custom">
-            <i class="bi bi-car-front-fill car-icon-animated"></i>
-            <div class="logo-text">Mobil<span>Ku</span></div>
-            <div class="subtitle mt-1">Silakan masuk ke akun Anda</div>
-        </div>
-        
-        <div class="card-body-custom">
-            <?php if($error): ?>
-                <div class="alert alert-danger alert-dismissible fade show rounded-3 small border-0 shadow-sm mb-4" role="alert">
-                    <i class="bi bi-exclamation-triangle-fill me-2"></i> <?= $error ?>
-                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                </div>
-            <?php endif; ?>
-            
-            <form method="POST">
-                <div class="mb-3">
-                    <label class="form-label">Email atau Username</label>
-                    <div class="input-group">
-                        <span class="input-group-text"><i class="bi bi-person"></i></span>
-                        <input type="text" name="email" class="form-control" required placeholder="Masukkan email atau username">
+    <div class="auth-shell">
+        <div class="auth-visual-panel" oncontextmenu="return false;">
+            <img src="assets/img/bmw-7541937_1280.jpg" alt="MobilKu Showroom" class="auth-visual-bg" draggable="false">
+            <div class="visual-bottom-bar">
+                <div class="curator-info">
+                    <div class="curator-avatar"><i class="bi bi-car-front-fill"></i></div>
+                    <div>
+                        <div class="curator-name">MobilKu Garage</div>
+                        <div class="curator-role">Luxury &amp; Performance Showroom</div>
                     </div>
                 </div>
-                
-                <div class="mb-4">
-                    <label class="form-label">Password</label>
-                    <div class="input-group">
-                        <span class="input-group-text"><i class="bi bi-lock"></i></span>
-                        <input type="password" name="password" class="form-control" required placeholder="Masukkan password anda">
-                    </div>
+                <div class="visual-arrows">
+                    <a href="<?= htmlspecialchars($back_url) ?>" class="circle-arrow-btn" title="Kembali"><i class="bi bi-arrow-left"></i></a>
+                    <a href="register.php" class="circle-arrow-btn" title="Buat Akun Baru"><i class="bi bi-arrow-right"></i></a>
                 </div>
-                
-                <button type="submit" class="btn btn-login w-100">
-                    <i class="bi bi-box-arrow-in-right"></i> Login Sekarang
-                </button>
-            </form>
-            
-            <hr class="my-4" style="border-color: var(--border-color);">
-            
-            <div class="text-center">
-                <p class="mb-0 small text-muted">Belum punya akun? <a href="register.php" class="link-register">Daftar Sekarang</a></p>
             </div>
+        </div>
+
+        <div class="auth-form-panel">
+            <div class="form-top-brand">
+                <a href="index.php" class="brand-logo-wrap">
+                    <div class="brand-crest-sm">
+                        <svg width="22" height="22" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <defs>
+                                <linearGradient id="mkLoginMetal" x1="4" y1="6" x2="28" y2="26" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#FFFFFF"/>
+                                    <stop offset="60%" stop-color="#FCA5A5"/>
+                                    <stop offset="100%" stop-color="#EF4444"/>
+                                </linearGradient>
+                            </defs>
+                            <path d="M16 2.5L27.5 9.2V22.8L16 29.5L4.5 22.8V9.2L16 2.5Z" stroke="url(#mkLoginMetal)" stroke-width="1.4" stroke-opacity="0.6"/>
+                            <path d="M8.5 21V11.2L16 17.4L23.5 11.2V21" stroke="url(#mkLoginMetal)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M7.5 24.2H24.5" stroke="#EF4444" stroke-width="1.6" stroke-linecap="round"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="brand-mark-text">MOBIL<span>KU</span></div>
+                        <span class="brand-sub-mini">Prestige Showroom</span>
+                    </div>
+                </a>
+                <a href="<?= htmlspecialchars($back_url) ?>" class="home-pill-btn">
+                    <i class="bi <?= !empty($redirect) ? 'bi-arrow-left' : 'bi-house-door' ?> me-1"></i>
+                    <?= !empty($redirect) ? 'Kembali ke Unit' : 'Beranda' ?>
+                </a>
+            </div>
+
+            <div class="form-center-wrap">
+                <h1 class="auth-heading">Selamat Datang</h1>
+                <p class="auth-subtitle">
+                    <?= !empty($redirect) ? 'Login terlebih dahulu untuk melanjutkan pemesanan unit' : 'Masuk ke akun MobilKu Anda untuk melanjutkan' ?>
+                </p>
+
+                <?php if($register_success): ?>
+                    <div class="alert alert-success rounded-3 py-2 px-3 small border-0 mb-3" style="background: rgba(34, 197, 94, 0.16); color: #86efac;">
+                        <i class="bi bi-check-circle-fill me-1"></i> <?= htmlspecialchars($register_success) ?>
+                    </div>
+                <?php endif; ?>
+
+                <?php if($error): ?>
+                    <div class="alert alert-danger rounded-3 py-2 px-3 small border-0 mb-3" style="background: rgba(239, 68, 68, 0.16); color: #fca5a5;">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i> <?= htmlspecialchars($error) ?>
+                    </div>
+                <?php endif; ?>
+
+                <form method="POST">
+                    <input type="hidden" name="redirect" value="<?= htmlspecialchars($redirect) ?>">
+
+                    <div class="input-dark-group">
+                        <input type="text" name="email" class="input-dark" required placeholder="Email atau Username" value="<?= htmlspecialchars($_POST['email'] ?? '') ?>">
+                        <span class="input-icon-end"><i class="bi bi-person"></i></span>
+                    </div>
+
+                    <div class="input-dark-group">
+                        <input type="password" name="password" id="loginPassword" class="input-dark" required placeholder="Password">
+                        <button type="button" class="input-icon-end" id="toggleLoginPass" title="Lihat Password">
+                            <i class="bi bi-eye-slash" id="loginEye"></i>
+                        </button>
+                    </div>
+
+                    <div class="helper-row">
+                        <label class="d-inline-flex align-items-center gap-2" style="cursor: pointer;">
+                            <input type="checkbox" name="remember" style="accent-color: #ef4444;">
+                            <span>Ingat sesi saya</span>
+                        </label>
+                    </div>
+
+                    <button type="submit" class="btn-accent-pill">Login</button>
+                </form>
+
+                <div class="divider-or">atau</div>
+
+                <a href="<?= htmlspecialchars($back_url) ?>" class="btn-secondary-pill">
+                    <i class="bi <?= !empty($redirect) ? 'bi-arrow-left' : 'bi-compass' ?>"></i>
+                    <?= !empty($redirect) ? 'Batal & Kembali ke Unit Mobil' : 'Jelajahi Katalog Tanpa Login' ?>
+                </a>
+
+                <p class="switch-auth-text">
+                    Belum punya akun? <a href="register.php">Daftar Sekarang</a>
+                </p>
+            </div>
+
+            <div class="form-bottom-bar">&copy; <?= date('Y') ?> MobilKu Prestige Showroom</div>
         </div>
     </div>
 
-    <!-- SCRIPT DARK / LIGHT MODE -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        const themeToggle = document.getElementById('themeToggle');
-        const icon = themeToggle.querySelector('i');
-        
-        function setTheme(theme) {
-            if (theme === 'light') {
-                document.body.classList.add('light-mode');
-                icon.classList.remove('bi-moon-fill');
-                icon.classList.add('bi-sun-fill');
-                localStorage.setItem('theme', 'light');
-            } else {
-                document.body.classList.remove('light-mode');
-                icon.classList.remove('bi-sun-fill');
-                icon.classList.add('bi-moon-fill');
-                localStorage.setItem('theme', 'dark');
-            }
-        }
-        
-        const savedTheme = localStorage.getItem('theme');
-        if (savedTheme === 'light') {
-            setTheme('light');
-        } else {
-            setTheme('dark');
-        }
-        
-        themeToggle.addEventListener('click', () => {
-            if (document.body.classList.contains('light-mode')) {
-                setTheme('dark');
-            } else {
-                setTheme('light');
-            }
+        document.getElementById('toggleLoginPass').addEventListener('click', function() {
+            const inp = document.getElementById('loginPassword');
+            const icon = document.getElementById('loginEye');
+            const show = inp.type === 'password';
+            inp.type = show ? 'text' : 'password';
+            icon.classList.toggle('bi-eye-slash', !show);
+            icon.classList.toggle('bi-eye', show);
         });
     </script>
 </body>
