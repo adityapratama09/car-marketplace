@@ -87,6 +87,38 @@ if ($row_kirim && $current_page !== 'pengiriman.php' && empty($_SESSION['popup_k
     $_SESSION['popup_kirim_shown_' . $row_kirim['id']] = true;
 }
 
+// ========== 3. CEK PESANAN YANG HANGUS (HANYA TAMPIL 1X PERMANEN) ==========
+try {
+    $pdo->exec("ALTER TABLE pesanan ADD COLUMN IF NOT EXISTS notif_hangus_dilihat TINYINT(1) DEFAULT 0");
+} catch (Exception $e) {}
+
+$pesanan_hangus_notif = null;
+
+$stmt_hangus_notif = $pdo->prepare("
+    SELECT 
+        p.id,
+        p.kode_pesanan,
+        m.merek,
+        m.model
+    FROM pesanan p
+    JOIN mobil m ON p.mobil_id = m.id
+    WHERE p.pembeli_id = ?
+      AND LOWER(TRIM(p.status)) = 'hangus'
+      AND (p.notif_hangus_dilihat IS NULL OR p.notif_hangus_dilihat = 0)
+    ORDER BY p.id DESC
+    LIMIT 1
+");
+$stmt_hangus_notif->execute([$user_id]);
+$row_hangus = $stmt_hangus_notif->fetch();
+
+if ($row_hangus) {
+    $pesanan_hangus_notif = $row_hangus;
+    // Langsung tandai sudah dilihat di database,
+    // sehingga jika logout & login lagi popup ini tidak akan muncul kembali
+    $pdo->prepare("UPDATE pesanan SET notif_hangus_dilihat = 1 WHERE id = ?")
+        ->execute([$row_hangus['id']]);
+}
+
 // Cek apakah halaman aktif termasuk grup Pembelian
 $is_pembelian_active = in_array($current_page, ['pesanan_saya.php', 'riwayat_pembayaran.php', 'pengiriman.php']);
 ?>
@@ -629,8 +661,8 @@ $is_pembelian_active = in_array($current_page, ['pesanan_saya.php', 'riwayat_pem
                                 <?php if(count($notifikasi) > 0): ?>
                                     <?php foreach($notifikasi as $notif): ?>
                                     <a href="<?= htmlspecialchars($notif['link'] ?? '#') ?>" class="notif-item <?= ($notif['is_read'] ?? 0) == 0 ? 'unread' : '' ?>" data-id="<?= $notif['id'] ?>">
-                                        <div class="notif-title"><?= htmlspecialchars($notif['title'] ?? 'Notifikasi') ?></div>
-                                        <div class="notif-message"><?= htmlspecialchars($notif['message'] ?? '') ?></div>
+                                        <div class="notif-title"><?= htmlspecialchars($notif['judul'] ?? 'Notifikasi') ?></div>
+                                        <div class="notif-message"><?= htmlspecialchars($notif['pesan'] ?? '') ?></div>
                                         <div class="notif-time"><?= date('d M Y, H:i', strtotime($notif['created_at'] ?? date('Y-m-d H:i:s'))) ?></div>
                                     </a>
                                     <?php endforeach; ?>
@@ -706,6 +738,28 @@ $is_pembelian_active = in_array($current_page, ['pesanan_saya.php', 'riwayat_pem
             }).then((result) => {
                 if (result.isConfirmed) {
                     window.location.href = 'pengiriman.php';
+                }
+            });
+        });
+        </script>
+    <?php elseif ($pesanan_hangus_notif): ?>
+        <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            Swal.fire({
+                title: 'Pesanan Anda Hangus!',
+                html: 'Unit <b><?= htmlspecialchars($pesanan_hangus_notif['merek'] . ' ' . $pesanan_hangus_notif['model']) ?></b> (#<?= htmlspecialchars($pesanan_hangus_notif['kode_pesanan']) ?>) telah <b>hangus otomatis</b> karena melewati batas waktu 7 hari tanpa pembayaran DP 30%.<br><small style="color:#9ca3af;">Unit kembali tersedia di katalog.</small>',
+                icon: 'error',
+                background: '#141824',
+                color: '#f3f4f6',
+                confirmButtonColor: '#ef4444',
+                confirmButtonText: 'Oke, Mengerti',
+                showCancelButton: true,
+                cancelButtonColor: '#374151',
+                cancelButtonText: 'Lihat Katalog',
+                allowOutsideClick: false
+            }).then((result) => {
+                if (result.dismiss === Swal.DismissReason.cancel) {
+                    window.location.href = 'dashboard.php';
                 }
             });
         });
