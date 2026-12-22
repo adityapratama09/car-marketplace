@@ -2,11 +2,10 @@
 $title = 'Dashboard Kurir';
 require_once 'header.php';
 
-$kurir_id      = (int)$_SESSION['kurir_id'];
-$kurir_user_id = (int)$_SESSION['user_id'];
+$kurir_id      = (int)($_SESSION['kurir_id'] ?? 0);
+$kurir_user_id = (int)($_SESSION['user_id'] ?? 0);
 
-// Sinkronisasi status kurir sesuai sequence diagram:
-// Hanya 'sedang_antar' jika sudah benar-benar dalam perjalanan
+// Sinkronisasi status kurir
 $stmt_cek_jalan = $pdo->prepare("
     SELECT COUNT(*) FROM pengiriman 
     WHERE (kurir_id = ? OR kurir_id = ?)
@@ -15,22 +14,36 @@ $stmt_cek_jalan = $pdo->prepare("
 $stmt_cek_jalan->execute([$kurir_user_id, $kurir_id]);
 $sedang_jalan = (int)$stmt_cek_jalan->fetchColumn();
 
-if ($sedang_jalan > 0) {
-    $pdo->prepare("UPDATE kurir SET status = 'sedang_antar' WHERE id = ?")->execute([$kurir_id]);
-} else {
-    $pdo->prepare("UPDATE kurir SET status = 'aktif' WHERE id = ?")->execute([$kurir_id]);
+if ($kurir_id > 0) {
+    if ($sedang_jalan > 0) {
+        $pdo->prepare("UPDATE kurir SET status = 'sedang_antar' WHERE id = ?")->execute([$kurir_id]);
+    } else {
+        $pdo->prepare("UPDATE kurir SET status = 'aktif' WHERE id = ?")->execute([$kurir_id]);
+    }
 }
 
-// Statistik
-$stmt = $pdo->prepare("SELECT COUNT(*) FROM pengiriman WHERE (kurir_id = ? OR kurir_id = ?) AND status IN ('menunggu_kurir', 'diterima')");
+// Statistik (SUDAH DIPERBAIKI: mencakup 'menunggu', 'diproses', dan '')
+$stmt = $pdo->prepare("
+    SELECT COUNT(*) FROM pengiriman 
+    WHERE (kurir_id = ? OR kurir_id = ?) 
+      AND (status IN ('menunggu', 'diproses', 'menunggu_kurir', 'diterima') OR status = '' OR status IS NULL)
+");
 $stmt->execute([$kurir_user_id, $kurir_id]);
 $menunggu = (int)$stmt->fetchColumn();
 
-$stmt = $pdo->prepare("SELECT COUNT(*) FROM pengiriman WHERE (kurir_id = ? OR kurir_id = ?) AND (status = 'dalam_perjalanan' OR (status = 'selesai' AND (foto_bukti IS NULL OR foto_bukti = '')))");
+$stmt = $pdo->prepare("
+    SELECT COUNT(*) FROM pengiriman 
+    WHERE (kurir_id = ? OR kurir_id = ?) 
+      AND (status = 'dalam_perjalanan' OR (status = 'selesai' AND (foto_bukti IS NULL OR foto_bukti = '')))
+");
 $stmt->execute([$kurir_user_id, $kurir_id]);
 $perjalanan = (int)$stmt->fetchColumn();
 
-$stmt = $pdo->prepare("SELECT COUNT(*) FROM pengiriman WHERE (kurir_id = ? OR kurir_id = ?) AND status = 'selesai' AND foto_bukti IS NOT NULL AND foto_bukti != ''");
+$stmt = $pdo->prepare("
+    SELECT COUNT(*) FROM pengiriman 
+    WHERE (kurir_id = ? OR kurir_id = ?) 
+      AND status = 'selesai' AND foto_bukti IS NOT NULL AND foto_bukti != ''
+");
 $stmt->execute([$kurir_user_id, $kurir_id]);
 $selesai = (int)$stmt->fetchColumn();
 
@@ -43,7 +56,12 @@ $stmt = $pdo->prepare("
     JOIN users u ON ps.pembeli_id = u.user_id
     JOIN mobil m ON ps.mobil_id = m.id
     WHERE (p.kurir_id = ? OR p.kurir_id = ?)
-      AND (p.status IN ('menunggu_kurir', 'diterima', 'dalam_perjalanan') OR (p.status = 'selesai' AND (p.foto_bukti IS NULL OR p.foto_bukti = '')))
+      AND (
+          p.status IN ('menunggu', 'diproses', 'menunggu_kurir', 'diterima', 'dalam_perjalanan')
+          OR p.status = ''
+          OR p.status IS NULL
+          OR (p.status = 'selesai' AND (p.foto_bukti IS NULL OR p.foto_bukti = ''))
+      )
     ORDER BY p.created_at DESC
 ");
 $stmt->execute([$kurir_user_id, $kurir_id]);
@@ -109,7 +127,10 @@ $pengiriman = $stmt->fetchAll();
                         </tr>
                     </thead>
                     <tbody>
-                        <?php foreach($pengiriman as $p): ?>
+                        <?php foreach($pengiriman as $p): 
+                            $st = strtolower(trim($p['status'] ?? ''));
+                            $is_menunggu = in_array($st, ['menunggu', 'diproses', 'menunggu_kurir', 'diterima', '']);
+                        ?>
                         <tr>
                             <td><strong><?= htmlspecialchars($p['kode_pengiriman']) ?></strong></td>
                             <td>
@@ -122,14 +143,14 @@ $pengiriman = $stmt->fetchAll();
                             </td>
                             <td><small><?= htmlspecialchars(substr($p['alamat_pengiriman'], 0, 45)) ?>...</small></td>
                             <td>
-                                <?php if($p['status'] == 'menunggu_kurir' || $p['status'] == 'diterima'): ?>
+                                <?php if($is_menunggu): ?>
                                     <span class="badge bg-warning text-dark">Menunggu Kurir (Belum Diambil)</span>
                                 <?php else: ?>
                                     <span class="badge bg-primary">Dalam Perjalanan</span>
                                 <?php endif; ?>
                             </td>
                             <td class="text-nowrap">
-                                <?php if($p['status'] == 'menunggu_kurir' || $p['status'] == 'diterima'): ?>
+                                <?php if($is_menunggu): ?>
                                     <button class="btn btn-sm btn-success" onclick="mulaiAntar(<?= $p['id'] ?>, '<?= htmlspecialchars($p['kode_pengiriman'], ENT_QUOTES) ?>')">
                                         <i class="bi bi-box-arrow-right"></i> Mulai Antar
                                     </button>
@@ -197,8 +218,11 @@ $pengiriman = $stmt->fetchAll();
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<?php if ($menunggu > 0 && empty($_SESSION['notif_tugas_kurir_shown'])): 
-    $_SESSION['notif_tugas_kurir_shown'] = true;
+<?php
+// Popup muncul setiap ada penambahan tugas baru (tanpa perlu logout dulu)
+$prev_menunggu = (int)($_SESSION['notif_tugas_kurir_count'] ?? 0);
+if ($menunggu > 0 && $menunggu > $prev_menunggu):
+    $_SESSION['notif_tugas_kurir_count'] = $menunggu;
 ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
@@ -211,7 +235,11 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 </script>
-<?php endif; ?>
+<?php
+elseif ($menunggu < $prev_menunggu):
+    $_SESSION['notif_tugas_kurir_count'] = $menunggu;
+endif;
+?>
 
 <script>
 function mulaiAntar(id, kode) {
